@@ -15,6 +15,7 @@ from pathlib import Path
 
 from skillwatch.adapters import find_runs, load
 from skillwatch.envelope import NominalModel
+from skillwatch.evaluate import wilson
 
 # study id -> (label, robot, split, score dir or report)
 STUDIES = {
@@ -24,6 +25,13 @@ STUDIES = {
     "gr1_openloop": ("GR1 open-loop variant", "GR1 humanoid", "other program"),
 }
 CONFIG_LABEL = {"L0": "L0 safety", "L1": "L1 program", "L2": "L2 envelope"}
+
+
+def ci(name: str, rate: float | None, n: int) -> dict:
+    """95% Wilson interval columns for a rate measured on n runs."""
+    w = wilson(round(rate * n), n) if rate is not None and n else None
+    lo, hi = (round(w[0], 4), round(w[1], 4)) if w else (None, None)
+    return {f"{name}_lo": lo, f"{name}_hi": hi}
 
 
 def metric_row(study: str, config: str, m: dict, extra: dict | None = None) -> dict:
@@ -42,6 +50,8 @@ def metric_row(study: str, config: str, m: dict, extra: dict | None = None) -> d
         "false_alarms": round(fpr * ns) if fpr is not None else None,
         "tpr": None if tpr is None else round(tpr, 4),
         "fpr": None if fpr is None else round(fpr, 4),
+        **ci("tpr", tpr, nf),
+        **ci("fpr", fpr, ns),
         "flag_fraction": None
         if m.get("median_flag_time_fraction") is None
         else round(m["median_flag_time_fraction"], 3),
@@ -200,6 +210,38 @@ def main() -> int:
                 }
             )
     write(a.out, "v2_dev", v2, ["eval03_a0.15_*/report.json"], code)
+
+    # 6. protocol status, read from what exists on disk (never typed by hand)
+    def count(root: Path, seeds: set[int] | None = None) -> int:
+        if not root.exists():
+            return 0
+        n = 0
+        for run in find_runs(root):
+            if seeds is None or load(run).seed in seeds:
+                n += 1
+        return n
+
+    acc = count(d / "libero_acc")
+    gr1_new = count(d / "humanoid_replay/reobserve", set(range(60, 120)))
+    steps = [
+        ("collect", "Collect acceptance runs (seeds 57-65)", acc, 33, "libero_acc"),
+        ("validate", "Compare variants on validation runs", None, None, "acc_validation"),
+        ("refit", "Refit on all acceptance runs", None, None, "models/v2_final.json"),
+        ("heldout", "Score held-out runs once", None, None, "score_libero_heldout_v2"),
+        ("gr1_seeds", "GR1 extra calibration seeds 60-119", gr1_new, 60, "humanoid_replay"),
+        ("gr1_rescore", "GR1 refit and rescore", None, None, "score_humanoid_test_v2"),
+    ]
+    status = []
+    for i, (sid, label, have, need, path) in enumerate(steps):
+        if need is not None:
+            state = "done" if have >= need else ("running" if have else "waiting")
+        else:
+            state = "done" if (d / path).exists() else "waiting"
+        status.append(
+            {"step": sid, "order": i, "label": label, "state": state,
+             "have": have, "need": need}
+        )  # fmt: skip
+    write(a.out, "status", status, ["libero_acc/", "humanoid_replay/", "score dirs"], code)
     return 0
 
 

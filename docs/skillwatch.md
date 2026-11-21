@@ -7,6 +7,9 @@ Built for program-style policies (scripts calling primitives such as `move_to_po
 `close_gripper`), where there are no network features to probe. Learns only from **successful**
 runs; no failure data is needed to fit it.
 
+Results dashboard (private, share from its page): https://claude.ai/artifact/3DWtdEeaanaMZEwQFRDhrn
+(rebuilt from logged files by `scripts/export_results.py`).
+
 ## Layers
 
 | Layer | Method | When | Fitted? |
@@ -60,12 +63,12 @@ acceptance seeds only (`models/6092a216e652_acc.json`, α = 0.05), scored on **h
 under nominal and six perturbation conditions (pose, pose_far, slip, slip_hard, big, small);
 35 runs, 22 failures, 13 successes.
 
-| layers | caught | false alarms | flagged at (median fraction) |
+| layers | caught (95% CI) | false alarms (95% CI) | flagged at (median fraction) |
 |---|---|---|---|
-| L0 | 0% | 0% | n/a |
-| L1 | 82% | 8% | 1.00 (at the end) |
-| L2 | **100%** | **69%** | 0.80 |
-| L0+L1+L2 | 100% | 69% | 0.80 |
+| L0 | 0/22 (0–15%) | 0/13 (0–23%) | n/a |
+| L1 | 18/22 (61–93%) | 1/13 (1–33%) | 1.00 (at the end) |
+| L2 | **22/22 (85–100%)** | **9/13 (42–87%)** | 0.80 |
+| L0+L1+L2 | 22/22 (85–100%) | 9/13 (42–87%) | 0.80 |
 
 **The held-out false-alarm rate is far above α.** Every L2 false alarm sits on a failed cuRobo
 plan (`move_to_pose` refused) that the program retried and recovered from; these refusals are rare
@@ -73,6 +76,16 @@ on the acceptance seeds the model was calibrated on, so the conformal guarantee 
 exchangeable runs) does not carry over to new initial states. L2 detects anomalies, not outcomes.
 Not tuned on these runs; a fix (e.g. hold an L2 alarm while the program is handling a failed call,
 calibrate on more seeds) must be designed and checked on acceptance seeds first.
+
+## Model v2 (under validation)
+
+Three changes aimed at the held-out false alarms, all stored in the model (v1 model files keep v1
+behaviour): failed calls are neither scored nor counted in call keys; an L1 `retry_budget` flags a
+call that fails more often than calibration allows; an in-call check watches the gripper during
+motions. The alpha is split over the three fitted checks, so v2 needs about 3x the calibration runs.
+A simpler baseline, `v1+hold` (`--hold-l2-on-failed-call`), keeps the v1 model and only logs an L2
+alarm on a call that itself failed. The variant is chosen on new acceptance runs and then scored
+once on held-out runs (protocol: `ANTS/data/skillwatch/v2_protocol.md`). Intervals are 95% Wilson.
 
 ## Results: GR1 humanoid replay (second robot)
 
@@ -85,8 +98,8 @@ Logged in `ANTS/data/skillwatch/score_humanoid_test/` and `score_humanoid_openlo
 
 | test set | fail / ok | L2 caught | L2 false alarms | flagged at (median fraction) |
 |---|---|---|---|---|
-| reobserve seeds 30–59 (unseen) | 9 / 21 | 9/9 | 5/21 (24%) | 1.00 |
-| openloop seeds 0–29 (other program version) | 30 / 0 | 30/30 | n/a | 0.87 (3.8 s before the end) |
+| reobserve seeds 30–59 (unseen) | 9 / 21 | 9/9 (70–100%) | 5/21 (11–45%) | 1.00 |
+| openloop seeds 0–29 (other program version) | 30 / 0 | 30/30 (89–100%) | n/a | 0.87 (3.8 s before the end) |
 
 Open-loop runs score about 180 against a threshold of 13: a program change is obvious to the
 envelope. The 24% false-alarm rate is above α = 0.1; 12 calibration runs make the threshold noisy.

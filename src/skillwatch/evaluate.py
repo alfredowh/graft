@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import statistics
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -22,7 +23,7 @@ from skillwatch.adapters import load as load_run
 from skillwatch.envelope import EnvelopeLayer, NominalModel
 from skillwatch.judge import Judge, MockJudge
 from skillwatch.monitor import Layer, Monitor
-from skillwatch.policy import decide
+from skillwatch.policy import AlarmPolicy, decide
 from skillwatch.program import Assertion, ProgramLayer
 from skillwatch.safety import SafetyLayer
 from skillwatch.trace import Episode
@@ -70,6 +71,18 @@ class EvalConfig:
     configs: tuple[str, ...] = ("L0", "L1", "L2", "L0+L1+L2")
     skip_failed: bool = True  # model v2 options (see envelope.py); False, False = v1 (eval02)
     in_call: bool = True
+    hold_l2_on_failed_call: bool = False  # alarm-policy variant (v1+hold)
+
+
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float] | None:
+    """95% Wilson score interval for k of n (None when n == 0)."""
+    if n == 0:
+        return None
+    p = k / n
+    den = 1 + z * z / n
+    mid = (p + z * z / (2 * n)) / den
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
+    return max(0.0, mid - half), min(1.0, mid + half)
 
 
 def _metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -88,8 +101,12 @@ def _metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "n_success": len(succ),
         "n_failure": len(fails),
+        "caught": tp,
+        "false_alarms": fp,
         "tpr": tpr,
         "fpr": fpr,
+        "tpr_ci95": wilson(tp, len(fails)),
+        "fpr_ci95": wilson(fp, len(succ)),
         "balanced_accuracy": bacc,
         "median_flag_time_fraction": statistics.median(frac) if frac else None,
         "median_lead_time_s": statistics.median(lead) if lead else None,
@@ -132,7 +149,7 @@ def evaluate_program(
         rows = []
         for ep in test:
             alarms = Monitor(build_layers(config, model), model.skip_failed).replay(ep)
-            d = decide(alarms)
+            d = decide(alarms, AlarmPolicy(hold_l2_on_failed_call=cfg.hold_l2_on_failed_call))
             first = d["first_intervention"]
             flagged = d["strongest"] in ("ask_human", "stop")
             row = {
@@ -208,6 +225,18 @@ def _pct(x: float | None) -> str:
     return "n/a" if x is None else f"{100 * x:.0f}%"
 
 
+def _rate(m: dict[str, Any], which: str) -> str:
+    """`9/13 (69%, 42-87%)`: count, rate and 95% Wilson interval."""
+    k = m.get("caught" if which == "tpr" else "false_alarms")
+    n = m["n_failure" if which == "tpr" else "n_success"]
+    ci = m.get(f"{which}_ci95")
+    if m.get(which) is None:
+        return "n/a"
+    if k is None or ci is None:
+        return _pct(m[which])
+    return f"{k}/{n} ({_pct(m[which])}, {100 * ci[0]:.0f}-{100 * ci[1]:.0f}%)"
+
+
 def summary_markdown(report: dict[str, Any]) -> str:
     lines = ["# skillwatch evaluation", "", report["note"], ""]
     for sha, res in report["programs"].items():
@@ -220,16 +249,16 @@ def summary_markdown(report: dict[str, Any]) -> str:
             f"test seeds {res['test_seeds']} ({res['n_test']} runs); "
             f"L2 threshold {res['model']['threshold']:.1f} over {res['model']['keys']} call keys",
             "",
-            "| layers | test fail / ok | TPR | false alarms | bal. acc | flag at (median, "
-            "fraction of run) | lead time (s) |",
+            "| layers | test fail / ok | caught (95% CI) | false alarms (95% CI) | bal. acc "
+            "| flag at (median, fraction of run) | lead time (s) |",
             "|---|---|---|---|---|---|---|",
         ]
         for config, m in res["configs"].items():
             frac = m["median_flag_time_fraction"]
             lead = m["median_lead_time_s"]
             lines.append(
-                f"| {config} | {m['n_failure']} / {m['n_success']} | {_pct(m['tpr'])} | "
-                f"{_pct(m['fpr'])} | {_pct(m['balanced_accuracy'])} | "
+                f"| {config} | {m['n_failure']} / {m['n_success']} | {_rate(m, 'tpr')} | "
+                f"{_rate(m, 'fpr')} | {_pct(m['balanced_accuracy'])} | "
                 f"{'n/a' if frac is None else f'{frac:.2f}'} | "
                 f"{'n/a' if lead is None else f'{lead:.1f}'} |"
             )
@@ -253,6 +282,7 @@ def score(
     judge: Judge | None = None,
     allow_other_program: bool = False,
     seeds: tuple[int, ...] | None = None,
+    hold_l2_on_failed_call: bool = False,
 ) -> dict[str, Any]:
     """Apply one fixed model to every labelled run under `root` (no fitting on these runs).
 
@@ -280,7 +310,7 @@ def score(
         rows = []
         for ep in eps:
             alarms = Monitor(build_layers(config, model), model.skip_failed).replay(ep)
-            d = decide(alarms)
+            d = decide(alarms, AlarmPolicy(hold_l2_on_failed_call=hold_l2_on_failed_call))
             first = d["first_intervention"]
             rel = ep.path.relative_to(root).parts if ep.path else ()
             row = {
@@ -308,6 +338,7 @@ def score(
         "run_programs": sorted({str(e.program_sha) for e in eps}),
         "model_alpha": model.alpha,
         "model_threshold": model.threshold,
+        "hold_l2_on_failed_call": hold_l2_on_failed_call,
         "n_runs": len(eps),
         "seeds": sorted({e.seed for e in eps if e.seed is not None}),
         "configs": per_config,
@@ -338,8 +369,8 @@ def score(
         f"{len(eps)} runs under {root}, seeds {report['seeds']}; model {model.program_sha} "
         f"(alpha {model.alpha}, L2 threshold {model.threshold:.1f}); no fitting on these runs.",
         "",
-        "| layers | fail / ok | TPR | false alarms | bal. acc | flag at (median fraction) | "
-        "lead time (s) |",
+        "| layers | fail / ok | caught (95% CI) | false alarms (95% CI) | bal. acc "
+        "| flag at (median fraction) | lead time (s) |",
         "|---|---|---|---|---|---|---|",
     ]
     for name, m in [
@@ -348,8 +379,9 @@ def score(
     ]:
         frac, lead = m["median_flag_time_fraction"], m["median_lead_time_s"]
         lines.append(
-            f"| {name} | {m['n_failure']} / {m['n_success']} | {_pct(m['tpr'])} | {_pct(m['fpr'])} "
-            f"| {_pct(m['balanced_accuracy'])} | {'n/a' if frac is None else f'{frac:.2f}'} | "
+            f"| {name} | {m['n_failure']} / {m['n_success']} | {_rate(m, 'tpr')} "
+            f"| {_rate(m, 'fpr')} | {_pct(m['balanced_accuracy'])} "
+            f"| {'n/a' if frac is None else f'{frac:.2f}'} | "
             f"{'n/a' if lead is None else f'{lead:.1f}'} |"
         )
     last = list(per_config.values())[-1]

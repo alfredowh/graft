@@ -186,3 +186,25 @@ def test_aspire_adapter(tmp_path):
     assert ep.label.success is False and not ep.label.program_error
     assert ep.result["failed"] is False and ep.result["_ok"] is True
     assert len(ep.keyframes) == 1
+
+
+def test_hold_l2_on_failed_call_logs_only_that_alarm():
+    from skillwatch.monitor import Alarm
+    from skillwatch.policy import AlarmPolicy, decide
+
+    on_failed = Alarm("L2", "envelope", "warn", 1.0, "x", key="k", detail={"call_ok": False})
+    on_ok = Alarm("L2", "envelope", "warn", 2.0, "y", key="j", detail={"call_ok": True})
+    assert decide([on_failed])["strongest"] == "ask_human"
+    held = AlarmPolicy(hold_l2_on_failed_call=True)
+    assert decide([on_failed], held)["strongest"] == "log"
+    assert decide([on_failed, on_ok], held)["first_intervention"]["t"] == 2.0
+
+
+def test_wilson_interval():
+    from skillwatch.evaluate import wilson
+
+    lo, hi = wilson(22, 22)
+    assert hi == 1.0 and 0.84 < lo < 0.86
+    lo, hi = wilson(9, 13)
+    assert 0.41 < lo < 0.43 and 0.86 < hi < 0.88
+    assert wilson(0, 0) is None

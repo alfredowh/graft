@@ -104,6 +104,7 @@ def cmd_evaluate(a: argparse.Namespace) -> None:
         min_successes=a.min_successes,
         skip_failed=not a.no_skip_failed,
         in_call=not a.no_in_call,
+        hold_l2_on_failed_call=a.hold_l2_on_failed_call,
     )
     judge = (
         get_judge(a.judge, token_budget=a.token_budget, dotenv=Path(a.dotenv) if a.dotenv else None)
@@ -133,6 +134,7 @@ def cmd_score(a: argparse.Namespace) -> None:
         allow_other_program=a.allow_other_program,
         seeds=_ints(a.seeds) or None,
         configs=tuple(c for c in a.configs.split(",") if c),
+        hold_l2_on_failed_call=a.hold_l2_on_failed_call,
     )
     print((Path(a.out) / "score.md").read_text(encoding="utf-8"))
 
@@ -180,6 +182,11 @@ def main(argv: list[str] | None = None) -> None:
     e.add_argument("--min-successes", type=int, default=20)
     e.add_argument("--no-skip-failed", action="store_true", help="v1 key and scoring rule")
     e.add_argument("--no-in-call", action="store_true", help="no per-step gripper check")
+    e.add_argument(
+        "--hold-l2-on-failed-call",
+        action="store_true",
+        help="alarm policy: log an L2 alarm on a call that itself failed (v1+hold variant)",
+    )
     e.add_argument("--judge", default="mock", help="mock | muse-spark (spends tokens)")
     e.add_argument("--token-budget", type=int, default=20_000)
     e.add_argument("--dotenv")
@@ -194,6 +201,11 @@ def main(argv: list[str] | None = None) -> None:
         "--configs",
         default="L0,L1,L2,L0+L1+L2",
         help="layer sets to score; drop L0 for a robot without configured safety limits",
+    )
+    s.add_argument(
+        "--hold-l2-on-failed-call",
+        action="store_true",
+        help="alarm policy: log an L2 alarm on a call that itself failed (v1+hold variant)",
     )
     s.add_argument("--judge", default="mock", help="mock | muse-spark (spends tokens)")
     s.add_argument("--token-budget", type=int, default=20_000)

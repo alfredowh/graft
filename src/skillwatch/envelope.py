@@ -359,6 +359,7 @@ class EnvelopeLayer(Layer):
                 detail={
                     "score": score,
                     "threshold": self.model.threshold,
+                    "call_ok": call.ok,
                     "z": dict(zip(FEATURES, (round(float(v), 2) for v in z))),
                 },
             )

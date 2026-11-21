@@ -46,6 +46,9 @@ DEFAULT_RULES: tuple[Rule, ...] = (
 class AlarmPolicy:
     rules: tuple[Rule, ...] = DEFAULT_RULES
     max_recover: int = 1  # recoveries per episode before escalating to stop
+    # log (not escalate) an L2 envelope alarm on a call that itself returned not-ok: the program
+    # handles a refused primitive, so the deviation is expected (the v1+hold variant)
+    hold_l2_on_failed_call: bool = False
     _recovered: int = field(default=0, repr=False)
 
     def reset(self) -> None:
@@ -78,6 +81,13 @@ def decide(alarms: list[Alarm], policy: AlarmPolicy | None = None) -> dict[str, 
     strongest = "log"
     for a in sorted(alarms, key=lambda a: a.t):
         act = policy.action(a)
+        if (
+            policy.hold_l2_on_failed_call
+            and a.layer == "L2"
+            and a.check == "envelope"
+            and a.detail.get("call_ok") is False
+        ):
+            act = "log"
         steps.append({"t": round(a.t, 3), "layer": a.layer, "check": a.check, "action": act})
         if act != "log" and first is None:
             first = {"t": round(a.t, 3), "action": act, "alarm": a.to_dict()}
