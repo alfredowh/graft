@@ -23,6 +23,8 @@ STUDIES = {
     "franka_heldout": ("Franka, held-out seeds 1-5", "Franka Panda", "held-out"),
     "gr1_test": ("GR1 replay, unseen seeds 30-59", "GR1 humanoid", "unseen seeds"),
     "gr1_openloop": ("GR1 open-loop variant", "GR1 humanoid", "other program"),
+    "gr1_test_big": ("GR1 unseen seeds, 35 calibration runs", "GR1 humanoid", "unseen seeds"),
+    "gr1_openloop_big": ("GR1 open-loop, 35 calibration runs", "GR1 humanoid", "other program"),
 }
 CONFIG_LABEL = {"L0": "L0 safety", "L1": "L1 program", "L2": "L2 envelope"}
 
@@ -93,7 +95,10 @@ def main() -> int:
         "franka_heldout": d / "score_libero_heldout/score.json",
         "gr1_test": d / "score_humanoid_test/score.json",
         "gr1_openloop": d / "score_humanoid_openloop/score.json",
+        "gr1_test_big": d / "score_humanoid_test_v2/score.json",
+        "gr1_openloop_big": d / "score_humanoid_openloop_v2/score.json",
     }
+    scores = {k: v for k, v in scores.items() if v.exists()}
     reports = {k: json.loads(p.read_text("utf-8")) for k, p in scores.items()}
     for study, r in reports.items():
         for cfg, m in r["configs"].items():
@@ -131,7 +136,13 @@ def main() -> int:
             d / "humanoid_replay/openloop",
             None,
         ),
+        "gr1_test_big": (
+            d / "models/humanoid_d87d04f46039_s0-29_60-119_a0.05_v1.json",
+            d / "humanoid_replay/reobserve",
+            set(range(30, 60)),
+        ),
     }
+    models = {k: v for k, v in models.items() if v[0].exists() and k in reports}
     flagged = {study: {e["episode"]: e for e in rep["episodes"]} for study, rep in reports.items()}
     score_rows = []
     for study, (mpath, root, seeds) in models.items():

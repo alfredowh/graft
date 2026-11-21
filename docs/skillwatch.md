@@ -104,6 +104,11 @@ Logged in `ANTS/data/skillwatch/score_humanoid_test/` and `score_humanoid_openlo
 Open-loop runs score about 180 against a threshold of 13: a program change is obvious to the
 envelope. The 24% false-alarm rate is above α = 0.1; 12 calibration runs make the threshold noisy.
 
+With 60 more reobserve seeds (60–119, 49 successes) the model was refitted on seeds 0–29 and
+60–119 (35 calibration runs, α = 0.05, v1 envelope; logged in `score_humanoid_test_v2/`): seeds
+30–59 caught 8/9 failures (56–98%) with 1/21 false alarms (1–23%), down from 5/21; open-loop still
+30/30. A larger calibration set fixed most of the GR1 false alarms at the cost of one missed failure.
+
 ## Quick start
 
 ```bash
