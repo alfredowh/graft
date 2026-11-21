@@ -60,6 +60,19 @@ def merge(spec: dict, perturb: dict) -> dict:
     return out
 
 
+# monitor cameras (sensors for skillwatch, never seen by the program): the two cameras ASPIRE
+# already records, four scene cameras and an oblique overhead view in the unused galleryview slot
+MONITOR_CAMERAS = {
+    "cameras": ["agentview", "robot0_eye_in_hand", "robot0_robotview", "sideview", "frontview",
+                "birdview", "overhead"],
+    "every": 10,
+    "width": 256,
+    "height": 256,
+    "add": {"overhead": {"slot": "galleryview", "pos": [0.15, 0.45, 1.45],
+                         "target": [-0.12, 0.04, 0.95], "fovy": 50}},
+}  # fmt: skip
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     p.add_argument("--ants-root", type=Path, required=True)
@@ -68,6 +81,11 @@ def main() -> int:
     p.add_argument("--seeds", default="1,2,3,4,5", help="ASPIRE seeds (held-out 1-50 by default)")
     p.add_argument("--conditions", default=",".join(CONDITIONS))
     p.add_argument("--timeout-s", type=int, default=900)
+    p.add_argument(
+        "--monitor-cameras",
+        action="store_true",
+        help="also record the monitor cameras (RGB-D, 2 Hz) into <run>/monitor",
+    )
     a = p.parse_args()
     ants = a.ants_root.resolve()
     ra = load_replay(ants)
@@ -83,6 +101,8 @@ def main() -> int:
             out.mkdir(parents=True, exist_ok=True)
             base = ra.make_spec(ra.SAM3_SPEC, out, "attach")
             spec = merge(json.loads(base.read_text(encoding="utf-8")), CONDITIONS[cond])
+            if a.monitor_cameras:
+                spec["monitor_cameras"] = {**MONITOR_CAMERAS, "dir": str(out / "monitor")}
             base.write_text(json.dumps(spec, indent=1), encoding="utf-8")
             ra.GLOBAL_ATTACH.write_text(json.dumps({"spheres": []}), encoding="utf-8")
             cmd = [

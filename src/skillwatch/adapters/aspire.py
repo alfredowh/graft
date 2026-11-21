@@ -87,6 +87,16 @@ def _calls(run: Path) -> list[Call]:
     return calls
 
 
+def _vision(run: Path) -> list[dict]:
+    """Monitor-camera features cached next to the run (collector layout: <out>/monitor/)."""
+    from skillwatch.vision import load_vision
+
+    for parent in [run, *list(run.parents)[:6]]:
+        if (parent / "monitor" / "vision.jsonl").exists():
+            return load_vision(parent)
+    return []
+
+
 def load_run(run: Path, arm: str = "primary") -> Episode:
     run = Path(run)
     outcome = _read_json(run / "outcome.json")
@@ -123,6 +133,7 @@ def load_run(run: Path, arm: str = "primary") -> Episode:
         keyframes=keyframes,
         path=run,
         label=label,
+        vision=_vision(run),
     )
 
 

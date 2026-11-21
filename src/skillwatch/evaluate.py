@@ -48,9 +48,12 @@ def index_runs(root: Path) -> dict[str, list[Path]]:
 
 
 def build_layers(
-    config: str, model: NominalModel | None, assertions: list[Assertion] | None = None
+    config: str,
+    model: NominalModel | None,
+    assertions: list[Assertion] | None = None,
+    cameras: tuple[str, ...] = (),
 ) -> list[Layer]:
-    """config: '+'-joined subset of L0, L1, L2, e.g. 'L0+L1+L2'."""
+    """config: '+'-joined subset of L0, L1, L2, V, e.g. 'L0+L1+L2+V' (V uses `cameras`)."""
     parts = set(config.split("+"))
     layers: list[Layer] = []
     if "L0" in parts:
@@ -59,6 +62,10 @@ def build_layers(
         layers.append(ProgramLayer(model, assertions))
     if "L2" in parts and model is not None:
         layers.append(EnvelopeLayer(model))
+    if "V" in parts and cameras:
+        from skillwatch.vision_layer import VisionLayer
+
+        layers.append(VisionLayer(cameras))
     return layers
 
 
@@ -283,6 +290,9 @@ def score(
     allow_other_program: bool = False,
     seeds: tuple[int, ...] | None = None,
     hold_l2_on_failed_call: bool = False,
+    cameras: tuple[str, ...] = (),
+    l2_action: str | None = None,
+    vision_latency_s: float = 1.0,
 ) -> dict[str, Any]:
     """Apply one fixed model to every labelled run under `root` (no fitting on these runs).
 
@@ -309,8 +319,12 @@ def score(
     for config in configs:
         rows = []
         for ep in eps:
-            alarms = Monitor(build_layers(config, model), model.skip_failed).replay(ep)
-            d = decide(alarms, AlarmPolicy(hold_l2_on_failed_call=hold_l2_on_failed_call))
+            layers = build_layers(config, model, cameras=cameras)
+            alarms = Monitor(layers, model.skip_failed).replay(ep, vision_latency_s)
+            d = decide(
+                alarms,
+                AlarmPolicy(hold_l2_on_failed_call=hold_l2_on_failed_call, l2_action=l2_action),
+            )
             first = d["first_intervention"]
             rel = ep.path.relative_to(root).parts if ep.path else ()
             row = {
@@ -339,6 +353,10 @@ def score(
         "model_alpha": model.alpha,
         "model_threshold": model.threshold,
         "hold_l2_on_failed_call": hold_l2_on_failed_call,
+        "cameras": list(cameras),
+        "l2_action": l2_action,
+        "vision_latency_s": vision_latency_s,
+        "n_with_vision": sum(1 for e in eps if e.vision),
         "n_runs": len(eps),
         "seeds": sorted({e.seed for e in eps if e.seed is not None}),
         "configs": per_config,

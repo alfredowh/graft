@@ -55,6 +55,8 @@ class Episode:
     keyframes: list[Path] = field(default_factory=list)
     path: Path | None = None
     label: Label | None = None
+    # monitor-camera frames (skillwatch.vision): {"t", "cams": {camera: {object: features}}}
+    vision: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def duration(self) -> float:

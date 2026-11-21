@@ -135,8 +135,28 @@ def cmd_score(a: argparse.Namespace) -> None:
         seeds=_ints(a.seeds) or None,
         configs=tuple(c for c in a.configs.split(",") if c),
         hold_l2_on_failed_call=a.hold_l2_on_failed_call,
+        cameras=tuple(c for c in a.cameras.split(",") if c),
+        l2_action=a.l2_action or None,
+        vision_latency_s=a.vision_latency_s,
     )
     print((Path(a.out) / "score.md").read_text(encoding="utf-8"))
+
+
+def cmd_vision_extract(a: argparse.Namespace) -> None:
+    import time
+
+    from skillwatch.adapters import find_runs as find
+    from skillwatch.vision import Sam3Client, extract_run
+
+    client = Sam3Client(a.url)
+    cams = [c for c in a.cameras.split(",") if c] or None
+    roots = {Path(r).resolve() for r in find(Path(a.runs))}
+    # collector layout: the monitor folder sits a few levels above the ASPIRE run folder
+    mons = sorted({p for r in roots for p in [r, *list(r.parents)[:6]] if (p / "monitor").is_dir()})
+    for m in mons:
+        t0 = time.time()
+        out = extract_run(m, client, cams, force=a.force, stride=a.stride)
+        print(f"{m}: {out} ({time.time() - t0:.0f} s)", flush=True)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -215,7 +235,20 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="score runs of another program version with this model (a deployment-shift test)",
     )
+    s.add_argument("--cameras", default="", help="monitor cameras for the V layer, comma list")
+    s.add_argument("--l2-action", default="", help="override the action of L2 alarms, e.g. log")
+    s.add_argument("--vision-latency-s", type=float, default=1.0, help="perception delay")
     s.set_defaults(fn=cmd_score)
+
+    v = sub.add_parser("vision-extract", help="segment monitor-camera frames (needs SAM 3)")
+    v.add_argument("--runs", required=True)
+    v.add_argument(
+        "--cameras", default="agentview,robot0_eye_in_hand,robot0_robotview,sideview,overhead"
+    )
+    v.add_argument("--stride", type=int, default=2, help="use every n-th recorded frame")
+    v.add_argument("--url", default="http://127.0.0.1:8124", help="the monitor's SAM 3 service")
+    v.add_argument("--force", action="store_true")
+    v.set_defaults(fn=cmd_vision_extract)
 
     args = p.parse_args(argv)
     args.fn(args)

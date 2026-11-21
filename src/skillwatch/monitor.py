@@ -66,6 +66,9 @@ class Layer:
     def on_call_end(self, call: Call, key: str, state: State) -> list[Alarm]:
         return []
 
+    def on_vision(self, frame: dict[str, Any], state: State) -> list[Alarm]:
+        return []
+
     def on_end(self, state: State) -> list[Alarm]:
         return []
 
@@ -107,6 +110,15 @@ class Monitor:
             out += layer.on_call_start(call, key, s)
         return self._emit(out)
 
+    def vision(self, frame: dict[str, Any]) -> list[Alarm]:
+        """A processed monitor-camera frame (delivered once perception has finished with it)."""
+        s = self.state
+        s.t = max(s.t, float(frame.get("t_avail", frame["t"])))
+        out: list[Alarm] = []
+        for layer in self.layers:
+            out += layer.on_vision(frame, s)
+        return self._emit(out)
+
     def call_end(self, call: Call, key: str) -> list[Alarm]:
         s = self.state
         if call.t_end is not None:
@@ -125,8 +137,15 @@ class Monitor:
             out += layer.on_end(self.state)
         return self._emit(out)
 
-    def replay(self, episode: Episode) -> list[Alarm]:
-        """Feed a logged episode through the monitor in time order; returns all alarms."""
+    def replay(
+        self, episode: Episode, vision_latency_s: float = 1.0, post_watch_s: float = 1.5
+    ) -> list[Alarm]:
+        """Feed a logged episode through the monitor in time order; returns all alarms.
+
+        A camera frame taken at t reaches the monitor at t + `vision_latency_s` (perception time),
+        so vision alarms are never earlier than a live monitor could raise them. The cameras keep
+        watching for `post_watch_s` after the program's last step (a release needs time to settle);
+        `end()` runs after that."""
         self.start(episode.task)
         events: list[tuple[float, int, int, Any]] = []
         for i, st in enumerate(episode.steps):
@@ -137,12 +156,18 @@ class Monitor:
             te = c.t_end if c.t_end is not None else ts
             last_t = te
             # at equal times: steps first, then call ends, then call starts
-            events.append((ts, 2, c.index, ("start", c, key)))
-            events.append((te, 1, c.index, ("end", c, key)))
+            events.append((ts, 3, c.index, ("start", c, key)))
+            events.append((te, 2, c.index, ("end", c, key)))
+        for i, fr in enumerate(episode.vision):
+            ta = float(fr["t"]) + vision_latency_s
+            if not episode.steps or ta <= episode.steps[-1].t + post_watch_s:
+                events.append((ta, 1, i, ("vision", {**fr, "t_avail": ta}, None)))
         events.sort(key=lambda e: (e[0], e[1], e[2]))
         for _, kind, _, obj in events:
             if kind == 0:
                 self.step(obj)
+            elif obj[0] == "vision":
+                self.vision(obj[1])
             elif obj[0] == "start":
                 self.call_start(obj[1], obj[2])
             else:

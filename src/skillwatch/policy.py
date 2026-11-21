@@ -38,6 +38,7 @@ DEFAULT_RULES: tuple[Rule, ...] = (
     Rule("L1", "retry_budget", "*", "ask_human"),
     Rule("L1", "assert:*", "warn", "recover"),
     Rule("L2", "*", "warn", "ask_human"),
+    Rule("V", "*", "warn", "ask_human"),  # object-state postcondition from the monitor cameras
     Rule("*", "*", "info", "log"),
 )
 
@@ -49,6 +50,8 @@ class AlarmPolicy:
     # log (not escalate) an L2 envelope alarm on a call that itself returned not-ok: the program
     # handles a refused primitive, so the deviation is expected (the v1+hold variant)
     hold_l2_on_failed_call: bool = False
+    # "log" turns every L2 alarm into a triage note (used when V checks the outcome instead)
+    l2_action: str | None = None
     _recovered: int = field(default=0, repr=False)
 
     def reset(self) -> None:
@@ -81,6 +84,8 @@ def decide(alarms: list[Alarm], policy: AlarmPolicy | None = None) -> dict[str, 
     strongest = "log"
     for a in sorted(alarms, key=lambda a: a.t):
         act = policy.action(a)
+        if policy.l2_action and a.layer == "L2" and act != "stop":
+            act = policy.l2_action
         if (
             policy.hold_l2_on_failed_call
             and a.layer == "L2"
