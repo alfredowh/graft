@@ -247,19 +247,29 @@ def score(
     out_dir: Path,
     configs: tuple[str, ...] = EvalConfig.configs,
     judge: Judge | None = None,
-    group_by: str = "condition",
+    allow_other_program: bool = False,
+    seeds: tuple[int, ...] | None = None,
 ) -> dict[str, Any]:
     """Apply one fixed model to every labelled run under `root` (no fitting on these runs).
 
     Runs are grouped by the folder two levels above `run/` (the collect script's condition)."""
     eps = [load_run(r) for r in find_runs(root)]
     eps = [e for e in eps if e.label is not None and e.steps]
-    if model.program_sha:
+    if seeds is not None:
+        eps = [e for e in eps if e.seed in set(seeds)]
+    used = set(model.meta.get("fit_runs", [])) | set(model.meta.get("cal_runs", []))
+    leaked = sorted(e.id for e in eps if e.id in used)
+    if leaked:
+        raise ValueError(f"{len(leaked)} runs were used to fit this model: {leaked[:5]}")
+    if model.program_sha and not allow_other_program:
         other = [
             e.id for e in eps if e.program_sha and e.program_sha[:12] != model.program_sha[:12]
         ]
         if other:
-            raise ValueError(f"{len(other)} runs are from another program than the model")
+            raise ValueError(
+                f"{len(other)} runs are from another program than the model "
+                "(pass allow_other_program to score them anyway)"
+            )
     per_config: dict[str, Any] = {}
     episodes: list[dict[str, Any]] = []
     for config in configs:
@@ -271,7 +281,7 @@ def score(
             rel = ep.path.relative_to(root).parts if ep.path else ()
             row = {
                 "episode": ep.id,
-                "group": rel[0] if rel else None,
+                "group": rel[0] if len(rel) > 1 else None,
                 "seed": ep.seed,
                 "success": ep.label.success,
                 "program_error": ep.label.program_error,
@@ -291,12 +301,16 @@ def score(
         "schema": "skillwatch.score/v1",
         "runs_root": str(root),
         "model_program": model.program_sha,
+        "run_programs": sorted({str(e.program_sha) for e in eps}),
         "model_alpha": model.alpha,
         "model_threshold": model.threshold,
         "n_runs": len(eps),
         "seeds": sorted({e.seed for e in eps if e.seed is not None}),
         "configs": per_config,
-        "by_group": {g: _metrics(rs) for g, rs in sorted(groups.items())},
+        # per-condition rows only when the root holds condition folders (not one run per group)
+        "by_group": {g: _metrics(rs) for g, rs in sorted(groups.items())}
+        if len(groups) > 1 and any(len(rs) > 1 for rs in groups.values())
+        else {},
         "episodes": episodes,
     }
     if judge is not None and not isinstance(judge, MockJudge):

@@ -49,3 +49,23 @@ def test_native_adapter_and_find(tmp_path):
     ep = load(run)
     assert kind(run) == "native" and ep.id == "e0" and ep.label.success is False
     assert ep.calls[0].tool == "open_gripper" and ep.steps[0].gripper == 0.1
+
+
+def test_score_seed_filter_and_leak_guard(tmp_path):
+    import pytest
+
+    from skillwatch.cli import _ints
+    from skillwatch.envelope import NominalModel
+    from skillwatch.evaluate import score
+
+    assert _ints("1,3-5") == (1, 3, 4, 5)
+    for s in range(8):
+        run = _humanoid(tmp_path, f"s{s}")
+        doc = json.loads((run / "summary.json").read_text("utf-8"))
+        (run / "summary.json").write_text(json.dumps({**doc, "seed": s}), "utf-8")
+    eps = [load(r) for r in find_runs(tmp_path)]
+    model = NominalModel.fit([e for e in eps if e.seed < 6], alpha=0.5, min_samples=2)
+    with pytest.raises(ValueError, match="used to fit"):
+        score(tmp_path, model, tmp_path / "out")
+    rep = score(tmp_path, model, tmp_path / "out", seeds=(6, 7))
+    assert {r["seed"] for r in rep["episodes"]} == {6, 7}

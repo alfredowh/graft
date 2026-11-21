@@ -16,7 +16,15 @@ from skillwatch.program import load_assertions
 
 
 def _ints(s: str) -> tuple[int, ...]:
-    return tuple(int(x) for x in s.split(",") if x.strip())
+    """Comma list of seeds with optional ranges: "1,3,10-12" -> (1, 3, 10, 11, 12)."""
+    out: list[int] = []
+    for part in (x.strip() for x in s.split(",")):
+        if "-" in part[1:]:
+            a, b = part.split("-", 1)
+            out += range(int(a), int(b) + 1)
+        elif part:
+            out.append(int(part))
+    return tuple(out)
 
 
 def cmd_runs(a: argparse.Namespace) -> None:
@@ -105,7 +113,15 @@ def cmd_score(a: argparse.Namespace) -> None:
         else None
     )
     model = NominalModel.load(Path(a.model))
-    score(Path(a.runs), model, Path(a.out), judge=judge)
+    score(
+        Path(a.runs),
+        model,
+        Path(a.out),
+        judge=judge,
+        allow_other_program=a.allow_other_program,
+        seeds=_ints(a.seeds) or None,
+        configs=tuple(c for c in a.configs.split(",") if c),
+    )
     print((Path(a.out) / "score.md").read_text(encoding="utf-8"))
 
 
@@ -121,7 +137,7 @@ def main(argv: list[str] | None = None) -> None:
     f = sub.add_parser("fit", help="fit the nominal envelope (L1 timeouts + L2) for one program")
     f.add_argument("--runs", required=True)
     f.add_argument("--program", required=True, help="program sha (see `runs`)")
-    f.add_argument("--seeds", default="", help="comma list of seeds to fit on (default all)")
+    f.add_argument("--seeds", default="", help="seeds to fit on, e.g. 0-29 or 51,53 (default all)")
     f.add_argument("--alpha", type=float, default=0.05, help="target false-alarm rate")
     f.add_argument("--out", required=True)
     f.set_defaults(fn=cmd_fit)
@@ -153,9 +169,20 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("--runs", required=True)
     s.add_argument("--model", required=True)
     s.add_argument("--out", required=True)
+    s.add_argument("--seeds", default="", help="only score these seeds, e.g. 30-59 (default all)")
+    s.add_argument(
+        "--configs",
+        default="L0,L1,L2,L0+L1+L2",
+        help="layer sets to score; drop L0 for a robot without configured safety limits",
+    )
     s.add_argument("--judge", default="mock", help="mock | muse-spark (spends tokens)")
     s.add_argument("--token-budget", type=int, default=20_000)
     s.add_argument("--dotenv")
+    s.add_argument(
+        "--allow-other-program",
+        action="store_true",
+        help="score runs of another program version with this model (a deployment-shift test)",
+    )
     s.set_defaults(fn=cmd_score)
 
     args = p.parse_args(argv)
