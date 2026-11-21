@@ -53,6 +53,44 @@ Per layer: caught / false alarms. L2 flags earliest (median 0.21–0.51 of the r
 but later. On 212c9c8ae776, rare branches in the calibration runs push the L2 threshold up (640),
 which limits L2 there.
 
+## Results: held-out LIBERO (Franka Panda)
+
+Logged run `ANTS/data/skillwatch/score_libero_heldout/`. Program 6092a216e652, model fitted on
+acceptance seeds only (`models/6092a216e652_acc.json`, α = 0.05), scored on **held-out seeds 1–5**
+under nominal and six perturbation conditions (pose, pose_far, slip, slip_hard, big, small);
+35 runs, 22 failures, 13 successes.
+
+| layers | caught | false alarms | flagged at (median fraction) |
+|---|---|---|---|
+| L0 | 0% | 0% | n/a |
+| L1 | 82% | 8% | 1.00 (at the end) |
+| L2 | **100%** | **69%** | 0.80 |
+| L0+L1+L2 | 100% | 69% | 0.80 |
+
+**The held-out false-alarm rate is far above α.** Every L2 false alarm sits on a failed cuRobo
+plan (`move_to_pose` refused) that the program retried and recovered from; these refusals are rare
+on the acceptance seeds the model was calibrated on, so the conformal guarantee (which assumes
+exchangeable runs) does not carry over to new initial states. L2 detects anomalies, not outcomes.
+Not tuned on these runs; a fix (e.g. hold an L2 alarm while the program is handling a failed call,
+calibrate on more seeds) must be designed and checked on acceptance seeds first.
+
+## Results: GR1 humanoid replay (second robot)
+
+A replay of one hurobo clip (20261016_233859) on GR1 in DexMimicGen (`ANTS/tools/hurobo_to_gr1.py`,
+frozen copy sha 562b3a57), **not a released skill**; the `reobserve` variant reads the bowl pose
+from simulator state after the grasp (perfect perception). The monitor sees only the reached grip
+site and a hand-object touch flag, never object poses. Fit on reobserve seeds 0–29 (α = 0.1, 12
+calibration runs), scored with `--configs L1,L2,L1+L2` (no GR1 safety limits configured, so no L0).
+Logged in `ANTS/data/skillwatch/score_humanoid_test/` and `score_humanoid_openloop/`.
+
+| test set | fail / ok | L2 caught | L2 false alarms | flagged at (median fraction) |
+|---|---|---|---|---|
+| reobserve seeds 30–59 (unseen) | 9 / 21 | 9/9 | 5/21 (24%) | 1.00 |
+| openloop seeds 0–29 (other program version) | 30 / 0 | 30/30 | n/a | 0.87 (3.8 s before the end) |
+
+Open-loop runs score about 180 against a threshold of 13: a program change is obvious to the
+envelope. The 24% false-alarm rate is above α = 0.1; 12 calibration runs make the threshold noisy.
+
 ## Quick start
 
 ```bash
@@ -61,11 +99,12 @@ uv run pytest
 uv run skillwatch runs --runs ../data/runs                       # programs and labels per seed
 uv run skillwatch evaluate --runs ../data/runs --programs 6092a216e652 --out ../data/skillwatch/eval
 uv run skillwatch fit --runs ../data/runs --program 6092a216e652 --seeds 51,53,55 --out model.json
+uv run skillwatch score --runs <runs> --model model.json --seeds 30-59 --out score/   # fixed model, no fitting
 uv run skillwatch monitor <run_dir> --model model.json --records-out records/
 uv run skillwatch monitor <run_dir> --model model.json --judge muse-spark --dotenv ../.env --token-budget 20000
 ```
 
-Input today: ASPIRE `cap_harness` run folders (`skillwatch/adapters/aspire.py`). Another backend
+Input today: ASPIRE `cap_harness` run folders, GR1 replay folders and a native JSON episode (`skillwatch/adapters/`). Another backend
 needs one adapter that produces `skillwatch.trace.Episode`. Live use: call `Monitor.step()`,
 `call_start()`, `call_end()`, `end()` as events arrive; `replay()` does the same for a log.
 
@@ -79,7 +118,8 @@ src/skillwatch/
   judge.py       L3 (MockJudge, MuseJudge with disk cache, token budget, fallback)
   policy.py      alarm policy, failure record
   evaluate.py    fit on dev seeds, metrics on test seeds
-  adapters/aspire.py
+  adapters/      aspire, humanoid_replay, native
+scripts/         collect_libero.py, run_humanoid_replay.py (data collection)
 ```
 
 ## Background
@@ -92,5 +132,7 @@ false alarms.
 ## Limits
 
 - Envelopes are per released program: a new program version needs a new fit.
-- Only the ASPIRE adapter exists; no real-robot adapter yet.
-- No held-out evaluation yet; the L3 judge has not been evaluated on real runs.
+- No real-robot adapter yet; both robots are simulated.
+- Held-out false alarms exceed α on both robots (69% LIBERO, 24% GR1): calibration on few seeds
+  does not cover new initial states. L2 is flagged per call end, so lead time is limited.
+- Small held-out sets (35 LIBERO runs, 30 + 30 GR1 runs); the L3 judge is not evaluated on real runs.
