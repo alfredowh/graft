@@ -98,7 +98,13 @@ def cmd_monitor(a: argparse.Namespace) -> None:
 
 
 def cmd_evaluate(a: argparse.Namespace) -> None:
-    cfg = EvalConfig(test_seeds=_ints(a.test_seeds), alpha=a.alpha, min_successes=a.min_successes)
+    cfg = EvalConfig(
+        test_seeds=_ints(a.test_seeds),
+        alpha=a.alpha,
+        min_successes=a.min_successes,
+        skip_failed=not a.no_skip_failed,
+        in_call=not a.no_in_call,
+    )
     judge = (
         get_judge(a.judge, token_budget=a.token_budget, dotenv=Path(a.dotenv) if a.dotenv else None)
         if a.judge != "mock"
@@ -172,6 +178,8 @@ def main(argv: list[str] | None = None) -> None:
     e.add_argument("--test-seeds", default="52,54,56,58")
     e.add_argument("--alpha", type=float, default=0.05)
     e.add_argument("--min-successes", type=int, default=20)
+    e.add_argument("--no-skip-failed", action="store_true", help="v1 key and scoring rule")
+    e.add_argument("--no-in-call", action="store_true", help="no per-step gripper check")
     e.add_argument("--judge", default="mock", help="mock | muse-spark (spends tokens)")
     e.add_argument("--token-budget", type=int, default=20_000)
     e.add_argument("--dotenv")

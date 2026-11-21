@@ -35,6 +35,7 @@ DEFAULT_RULES: tuple[Rule, ...] = (
     Rule("*", "*", "stop", "stop"),
     Rule("L1", "call_failed", "*", "log"),  # programs handle failed primitives themselves
     Rule("L1", "unexpected_call", "*", "ask_human"),
+    Rule("L1", "retry_budget", "*", "ask_human"),
     Rule("L1", "assert:*", "warn", "recover"),
     Rule("L2", "*", "warn", "ask_human"),
     Rule("*", "*", "info", "log"),

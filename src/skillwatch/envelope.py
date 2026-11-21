@@ -14,8 +14,12 @@ Model v2 options (both stored in the model, both off for models fitted before th
   handles it), and it does not advance the call counter, so the retry lines up with nominal.
 - `in_call`: during a motion call the gripper reading is checked at every step against its spread
   in successful runs (largest |z| over the run, with its own conformal threshold), so a dropped
-  object is flagged mid-motion, not at the end of the call. Each check then gets alpha / 2, so the
-  combined false-alarm rate stays at most alpha (union bound).
+  object is flagged mid-motion, not at the end of the call.
+- `retry_threshold` (with skip_failed): the largest number of times one call key failed in a
+  successful run, as a conformal threshold. Skipping failed calls hides a program stuck in a
+  retry loop from the envelope; L1 reads this threshold to flag one (check `retry_budget`).
+The alpha is split evenly over the fitted checks (envelope, in-call, retries), so the combined
+false-alarm rate on a new successful run stays at most alpha (union bound).
 """
 
 from __future__ import annotations
@@ -83,6 +87,15 @@ def episode_features(ep: Episode, skip_failed: bool = False) -> dict[str, np.nda
     return out
 
 
+def max_retries(ep: Episode) -> int:
+    """Largest number of failed calls sharing one key (skip_failed keys) in the episode."""
+    counts: dict[str, int] = {}
+    for call, key in zip(ep.calls, call_keys(ep.calls, True)):
+        if call.ok is False and call.tool not in SKIP_TOOLS:
+            counts[key] = counts.get(key, 0) + 1
+    return max(counts.values(), default=0)
+
+
 def in_call_tracked(call: Call, skip_failed: bool) -> bool:
     """Motion calls only: the gripper should hold still during them."""
     return call.tool not in ANCHOR_TOOLS and scored(call, skip_failed)
@@ -121,6 +134,7 @@ class NominalModel:
     grip: dict[str, tuple[float, float]] = field(default_factory=dict)  # key -> (mean, std)
     step_threshold: float = math.inf
     skip_failed: bool = False
+    retry_threshold: float = math.inf
 
     @classmethod
     def fit(
@@ -183,7 +197,7 @@ class NominalModel:
                 if len(runs) >= min_samples:
                     vals = np.concatenate([np.asarray(r, float) for r in runs])
                     model.grip[key] = (float(vals.mean()), max(float(vals.std()), STD_FLOOR[0]))
-        a_each = alpha / 2 if in_call else alpha
+        a_each = alpha / (1 + int(in_call) + int(skip_failed))
 
         def conformal(scores: list[float]) -> tuple[float, int]:
             r = math.ceil((len(scores) + 1) * (1 - a_each))
@@ -195,6 +209,9 @@ class NominalModel:
         step_scores = sorted(model.episode_step_score(e) for e in cal_eps) if in_call else []
         if in_call:
             model.step_threshold, _ = conformal(step_scores)
+        retry_scores = sorted(float(max_retries(e)) for e in cal_eps) if skip_failed else []
+        if skip_failed:
+            model.retry_threshold, _ = conformal(retry_scores)
         model.meta = {
             "features": list(FEATURES),
             "fit_runs": [e.id for e in fit_eps],
@@ -206,6 +223,7 @@ class NominalModel:
             "alpha_per_check": a_each,
             "in_call": in_call,
             "step_cal_scores": step_scores,
+            "retry_cal_scores": retry_scores,
             "note": "threshold is inf when the calibration set is too small for alpha"
             if rank > n
             else "",
@@ -240,6 +258,7 @@ class NominalModel:
             "skip_failed": self.skip_failed,
             "grip": {k: list(v) for k, v in self.grip.items()},
             "step_threshold": None if math.isinf(self.step_threshold) else self.step_threshold,
+            "retry_threshold": None if math.isinf(self.retry_threshold) else self.retry_threshold,
             "program_sha": self.program_sha,
             "alpha": self.alpha,
             "threshold": None if math.isinf(self.threshold) else self.threshold,
@@ -259,7 +278,9 @@ class NominalModel:
         }
         thr = d.get("threshold")
         sthr = d.get("step_threshold")
+        rthr = d.get("retry_threshold")
         return cls(
+            retry_threshold=math.inf if rthr is None else float(rthr),
             grip={k: (float(v[0]), float(v[1])) for k, v in d.get("grip", {}).items()},
             step_threshold=math.inf if sthr is None else float(sthr),
             skip_failed=bool(d.get("skip_failed", False)),

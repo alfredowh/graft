@@ -68,7 +68,7 @@ def test_safety_heartbeat_and_workspace():
 
 
 def test_envelope_flags_missed_grasp_not_nominal():
-    model = NominalModel.fit(successes(), alpha=0.1)
+    model = NominalModel.fit(successes(120), alpha=0.1)  # alpha/3 per check
     assert math.isfinite(model.threshold)
     ok = Monitor([EnvelopeLayer(model)]).replay(make_episode("n", grip_after_close=0.32))
     bad = Monitor([EnvelopeLayer(model)]).replay(make_episode("b", grip_after_close=0.0))
@@ -155,7 +155,7 @@ def test_v2_holds_l2_on_a_refused_plan_the_program_recovers_from():
 
 
 def test_in_call_check_flags_a_drop_before_the_call_ends():
-    model = NominalModel.fit(successes(120))  # alpha/2 per check needs >= 39 calibration runs
+    model = NominalModel.fit(successes(200))  # alpha/3 per check needs >= 59 calibration runs
     assert math.isfinite(model.step_threshold)
     ep = make_episode("d", drop_at=0.3)
     alarms = Monitor(build_layers("L2", model), model.skip_failed).replay(ep)
@@ -171,3 +171,11 @@ def test_v1_model_file_loads_with_v1_behaviour(tmp_path):
         d.pop(k)
     old = NominalModel.from_dict(d)
     assert old.skip_failed is False and old.grip == {} and math.isinf(old.step_threshold)
+
+
+def test_retry_budget_flags_a_retry_loop():
+    model = NominalModel.fit(successes(200))
+    assert model.retry_threshold == 0  # no successful run ever refused a plan
+    ep = make_episode("loop", refuse_before_carry=True)
+    alarms = Monitor(build_layers("L1", model), model.skip_failed).replay(ep)
+    assert [a.check for a in alarms if a.check != "call_failed"] == ["retry_budget"]

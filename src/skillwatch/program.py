@@ -3,6 +3,8 @@
 - `call_failed`: a primitive returned not-ok (warn; programs often handle this themselves).
 - `call_timeout`: a call runs longer than `margin x` the slowest successful run plus `slack_s`.
 - `unexpected_call`: a call key never seen in successful runs (the program took a new branch).
+- `retry_budget`: one call key failed more often than the model's conformal retry threshold
+  (v2 models, which key a retry like the call it repeats).
 - `program_error`: the program crashed or reported not-ok at the end.
 - assertions: invariants written as Python expressions, e.g. ANTS constraints' `check_code` or a
   rule a person typed after a failure. An expression that evaluates false raises its alarm.
@@ -118,9 +120,11 @@ class ProgramLayer(Layer):
         self._timed_out: set[str] = set()
         self._fired: set[str] = set()
         self._call_dicts: list[dict[str, Any]] = []
+        self._fails: dict[str, int] = {}
 
     def reset(self, state: State) -> None:
         self._timed_out, self._fired, self._call_dicts = set(), set(), []
+        self._fails: dict[str, int] = {}
 
     def _limit(self, key: str) -> float:
         if self.nominal is None or key not in self.nominal.durations:
@@ -193,6 +197,22 @@ class ProgramLayer(Layer):
                     detail={"failure_code": call.failure_code},
                 )
             )
+            if self.nominal is not None and call.tool not in SKIP_TOOLS:
+                n = self._fails[key] = self._fails.get(key, 0) + 1
+                limit = self.nominal.retry_threshold
+                if n > limit and "retry_budget" not in self._fired:
+                    self._fired.add("retry_budget")
+                    out.append(
+                        Alarm(
+                            self.name,
+                            "retry_budget",
+                            "warn",
+                            t,
+                            f"{key} failed {n} times; successful runs stay within {limit:.0f}",
+                            key=key,
+                            detail={"failures": n, "limit": limit},
+                        )
+                    )
         if (
             self.flag_unexpected
             and self.nominal is not None
