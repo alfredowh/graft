@@ -135,3 +135,39 @@ def test_ants_constraint_conversion():
     assert Assertion.from_ants_constraint({"check_code": "x = 1\nreturn x"}) is None
     with pytest.raises(SyntaxError):
         Assertion("bad", "x =")
+
+
+def test_skip_failed_keys_line_up_the_retry():
+    calls = [Call(0, "close_gripper", None, None, True), Call(1, "move_to_pose", None, None, False),
+             Call(2, "move_to_pose", None, None, True)]  # fmt: skip
+    assert call_keys(calls)[2] == "move_to_pose#1@close_gripper#0"
+    assert call_keys(calls, skip_failed=True)[1:] == ["move_to_pose#0@close_gripper#0"] * 2
+
+
+def test_v2_holds_l2_on_a_refused_plan_the_program_recovers_from():
+    ep = make_episode("r", refuse_before_carry=True)
+    v1 = NominalModel.fit(successes(), skip_failed=False, in_call=False)
+    v2 = NominalModel.fit(successes())
+    a1 = Monitor(build_layers("L2", v1), v1.skip_failed).replay(ep)
+    a2 = Monitor(build_layers("L2", v2), v2.skip_failed).replay(ep)
+    assert any(a.check == "envelope" for a in a1)  # v1: the refused call looks anomalous
+    assert a2 == []
+
+
+def test_in_call_check_flags_a_drop_before_the_call_ends():
+    model = NominalModel.fit(successes(120))  # alpha/2 per check needs >= 39 calibration runs
+    assert math.isfinite(model.step_threshold)
+    ep = make_episode("d", drop_at=0.3)
+    alarms = Monitor(build_layers("L2", model), model.skip_failed).replay(ep)
+    first = alarms[0]
+    carry = ep.calls[3]
+    assert first.check == "in_call" and carry.t_start < first.t < carry.t_end
+
+
+def test_v1_model_file_loads_with_v1_behaviour(tmp_path):
+    m = NominalModel.fit(successes())
+    d = m.to_dict()
+    for k in ("skip_failed", "grip", "step_threshold"):
+        d.pop(k)
+    old = NominalModel.from_dict(d)
+    assert old.skip_failed is False and old.grip == {} and math.isinf(old.step_threshold)

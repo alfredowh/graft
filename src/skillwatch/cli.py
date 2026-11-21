@@ -42,11 +42,13 @@ def cmd_runs(a: argparse.Namespace) -> None:
 
 
 def cmd_fit(a: argparse.Namespace) -> None:
-    groups = index_runs(Path(a.runs))
-    if a.program not in groups:
+    runs: list[Path] = []
+    for root in (x for x in a.runs.split(",") if x):
+        runs += index_runs(Path(root)).get(a.program, [])
+    if not runs:
         raise SystemExit(f"program {a.program} not found under {a.runs}")
     seeds = set(_ints(a.seeds)) if a.seeds else None
-    eps = [load_run(r) for r in groups[a.program]]
+    eps = [load_run(r) for r in runs]
     succ = [
         e
         for e in eps
@@ -55,12 +57,14 @@ def cmd_fit(a: argparse.Namespace) -> None:
         and not e.label.program_error
         and (seeds is None or e.seed in seeds)
     ]
-    model = NominalModel.fit(succ, alpha=a.alpha)
+    model = NominalModel.fit(
+        succ, alpha=a.alpha, skip_failed=not a.no_skip_failed, in_call=not a.no_in_call
+    )
     model.save(Path(a.out))
     print(
         f"fitted {len(model.keys)} call keys on {len(model.meta['fit_runs'])} runs, "
-        f"threshold {model.threshold:.2f} from {len(model.meta['cal_runs'])} calibration runs "
-        f"(alpha {a.alpha}) -> {a.out}"
+        f"threshold {model.threshold:.2f}, in-call threshold {model.step_threshold:.2f} from "
+        f"{len(model.meta['cal_runs'])} calibration runs (alpha {a.alpha}) -> {a.out}"
     )
 
 
@@ -74,7 +78,9 @@ def cmd_monitor(a: argparse.Namespace) -> None:
     )
     for run in a.run_dirs:
         ep = load_run(Path(run))
-        alarms = Monitor(build_layers(a.layers, model, assertions)).replay(ep)
+        alarms = Monitor(
+            build_layers(a.layers, model, assertions), model.skip_failed if model else False
+        ).replay(ep)
         d = decide(alarms)
         verdict = judge.judge(ep, alarms)
         print(f"\n== {ep.id} (seed {ep.seed}, program {ep.program_sha})")
@@ -135,10 +141,16 @@ def main(argv: list[str] | None = None) -> None:
     r.set_defaults(fn=cmd_runs)
 
     f = sub.add_parser("fit", help="fit the nominal envelope (L1 timeouts + L2) for one program")
-    f.add_argument("--runs", required=True)
+    f.add_argument("--runs", required=True, help="run root(s), comma-separated")
     f.add_argument("--program", required=True, help="program sha (see `runs`)")
     f.add_argument("--seeds", default="", help="seeds to fit on, e.g. 0-29 or 51,53 (default all)")
     f.add_argument("--alpha", type=float, default=0.05, help="target false-alarm rate")
+    f.add_argument(
+        "--no-skip-failed",
+        action="store_true",
+        help="v1 behaviour: score failed calls and let them advance the call counter",
+    )
+    f.add_argument("--no-in-call", action="store_true", help="no per-step gripper check")
     f.add_argument("--out", required=True)
     f.set_defaults(fn=cmd_fit)
 

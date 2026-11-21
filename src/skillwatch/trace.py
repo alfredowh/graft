@@ -64,13 +64,18 @@ class Episode:
 ANCHOR_TOOLS = frozenset({"open_gripper", "close_gripper"})
 
 
-def call_keys(calls: list[Call]) -> list[str]:
+def call_keys(calls: list[Call], skip_failed: bool = False) -> list[str]:
     """Segment key per call, anchored on the last gripper action.
 
     Gripper actions are keyed `<tool>#<n>` (n-th call of that tool). Every other call is keyed
     `<tool>#<k>@<anchor>`: the k-th call of that tool since the last gripper action, e.g.
     `move_to_pose#2@close_gripper#0`. A retry before the grasp then only shifts keys inside its
     own phase instead of renumbering the rest of the program.
+
+    With `skip_failed`, a call that returned not-ok does not advance its counter, so the retry
+    after a refused plan gets the key the call has in successful runs. The rule is causal: a
+    call's key depends only on whether the calls before it succeeded, so a live monitor can key a
+    call when it starts.
     """
     anchors: Counter[str] = Counter()
     within: Counter[str] = Counter()
@@ -79,10 +84,12 @@ def call_keys(calls: list[Call]) -> list[str]:
     for c in calls:
         if c.tool in ANCHOR_TOOLS:
             key = f"{c.tool}#{anchors[c.tool]}"
-            anchors[c.tool] += 1
-            anchor, within = key, Counter()
+            if not (skip_failed and c.ok is False):
+                anchors[c.tool] += 1
+                anchor, within = key, Counter()
         else:
             key = f"{c.tool}#{within[c.tool]}@{anchor}"
-            within[c.tool] += 1
+            if not (skip_failed and c.ok is False):
+                within[c.tool] += 1
         keys.append(key)
     return keys

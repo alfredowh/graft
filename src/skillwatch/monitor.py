@@ -71,8 +71,9 @@ class Layer:
 
 
 class Monitor:
-    def __init__(self, layers: list[Layer]):
+    def __init__(self, layers: list[Layer], skip_failed: bool = False):
         self.layers = layers
+        self.skip_failed = skip_failed  # key scheme; must match the model's (see key_scheme())
         self.state = State()
         self.alarms: list[Alarm] = []
 
@@ -131,7 +132,7 @@ class Monitor:
         for i, st in enumerate(episode.steps):
             events.append((st.t, 0, i, st))
         last_t = 0.0
-        for c, key in zip(episode.calls, call_keys(episode.calls)):
+        for c, key in zip(episode.calls, call_keys(episode.calls, self.skip_failed)):
             ts = c.t_start if c.t_start is not None else last_t
             te = c.t_end if c.t_end is not None else ts
             last_t = te

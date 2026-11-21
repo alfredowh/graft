@@ -68,6 +68,8 @@ class EvalConfig:
     min_successes: int = 20  # development successes needed to fit a program
     min_failures: int = 3  # test failures needed to report a detection rate
     configs: tuple[str, ...] = ("L0", "L1", "L2", "L0+L1+L2")
+    skip_failed: bool = True  # model v2 options (see envelope.py); False, False = v1 (eval02)
+    in_call: bool = True
 
 
 def _metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -115,7 +117,9 @@ def evaluate_program(
     if len(dev_succ) < cfg.min_successes or not test:
         out["skipped"] = "too few development successes or no test runs"
         return out
-    model = NominalModel.fit(dev_succ, alpha=cfg.alpha)
+    model = NominalModel.fit(
+        dev_succ, alpha=cfg.alpha, skip_failed=cfg.skip_failed, in_call=cfg.in_call
+    )
     out["model"] = {
         "keys": len(model.keys),
         "threshold": model.threshold,
@@ -127,7 +131,7 @@ def evaluate_program(
     for config in cfg.configs:
         rows = []
         for ep in test:
-            alarms = Monitor(build_layers(config, model)).replay(ep)
+            alarms = Monitor(build_layers(config, model), model.skip_failed).replay(ep)
             d = decide(alarms)
             first = d["first_intervention"]
             flagged = d["strongest"] in ("ask_human", "stop")
@@ -275,7 +279,7 @@ def score(
     for config in configs:
         rows = []
         for ep in eps:
-            alarms = Monitor(build_layers(config, model)).replay(ep)
+            alarms = Monitor(build_layers(config, model), model.skip_failed).replay(ep)
             d = decide(alarms)
             first = d["first_intervention"]
             rel = ep.path.relative_to(root).parts if ep.path else ()

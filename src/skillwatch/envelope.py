@@ -8,6 +8,14 @@ largest distance over its calls, so a new successful run raises a false alarm wi
 most `alpha` (exchangeability assumed). Only successes are used, so no failure data is needed.
 
 The same fit also stores per-call duration statistics that L1 uses for timeouts.
+
+Model v2 options (both stored in the model, both off for models fitted before them):
+- `skip_failed`: a call that returned not-ok is neither fitted nor scored (L1 logs it; the program
+  handles it), and it does not advance the call counter, so the retry lines up with nominal.
+- `in_call`: during a motion call the gripper reading is checked at every step against its spread
+  in successful runs (largest |z| over the run, with its own conformal threshold), so a dropped
+  object is flagged mid-motion, not at the end of the call. Each check then gets alpha / 2, so the
+  combined false-alarm rate stays at most alpha (union bound).
 """
 
 from __future__ import annotations
@@ -22,7 +30,7 @@ from typing import Any
 import numpy as np
 
 from skillwatch.monitor import Alarm, Layer, State
-from skillwatch.trace import Call, Episode, Step, call_keys
+from skillwatch.trace import ANCHOR_TOOLS, Call, Episode, Step, call_keys
 
 FEATURES = ("gripper", "ee_x", "ee_y", "ee_z", "duration", "peak_qd")
 STD_FLOOR = np.array([0.01, 0.005, 0.005, 0.005, 0.1, 0.02])  # units of each feature
@@ -41,13 +49,12 @@ def call_features(call: Call, steps: list[Step], fallback: Step | None) -> np.nd
     return np.array([grip, *last.ee_pos, dur, peak], dtype=float)
 
 
-def episode_features(ep: Episode) -> dict[str, np.ndarray]:
-    """Features per call key for a logged episode (same windows the streaming layer sees)."""
-    out: dict[str, np.ndarray] = {}
+def call_windows(ep: Episode, skip_failed: bool = False):
+    """(call, key, steps inside the call, last step before it) for every call, in order."""
     steps = ep.steps
     i = 0
     prev: Step | None = None
-    for call, key in zip(ep.calls, call_keys(ep.calls)):
+    for call, key in zip(ep.calls, call_keys(ep.calls, skip_failed)):
         ts = call.t_start if call.t_start is not None else 0.0
         te = call.t_end if call.t_end is not None else ts
         while i < len(steps) and steps[i].t <= ts:
@@ -58,10 +65,36 @@ def episode_features(ep: Episode) -> dict[str, np.ndarray]:
         while j < len(steps) and steps[j].t <= te:
             window.append(steps[j])
             j += 1
-        if call.tool not in SKIP_TOOLS:
+        yield call, key, window, prev
+
+
+def scored(call: Call, skip_failed: bool) -> bool:
+    return call.tool not in SKIP_TOOLS and not (skip_failed and call.ok is False)
+
+
+def episode_features(ep: Episode, skip_failed: bool = False) -> dict[str, np.ndarray]:
+    """Features per call key for a logged episode (same windows the streaming layer sees)."""
+    out: dict[str, np.ndarray] = {}
+    for call, key, window, prev in call_windows(ep, skip_failed):
+        if scored(call, skip_failed):
             f = call_features(call, window, prev)
             if f is not None:
                 out[key] = f
+    return out
+
+
+def in_call_tracked(call: Call, skip_failed: bool) -> bool:
+    """Motion calls only: the gripper should hold still during them."""
+    return call.tool not in ANCHOR_TOOLS and scored(call, skip_failed)
+
+
+def episode_grippers(ep: Episode, skip_failed: bool = False) -> dict[str, list[float]]:
+    out: dict[str, list[float]] = {}
+    for call, key, window, _ in call_windows(ep, skip_failed):
+        if in_call_tracked(call, skip_failed):
+            g = [s.gripper for s in window if s.gripper is not None]
+            if g:
+                out[key] = g
     return out
 
 
@@ -85,6 +118,9 @@ class NominalModel:
     alpha: float
     program_sha: str | None = None
     meta: dict[str, Any] = field(default_factory=dict)
+    grip: dict[str, tuple[float, float]] = field(default_factory=dict)  # key -> (mean, std)
+    step_threshold: float = math.inf
+    skip_failed: bool = False
 
     @classmethod
     def fit(
@@ -94,6 +130,8 @@ class NominalModel:
         cal_fraction: float = 0.5,
         shrink: float = 0.5,
         min_samples: int = 5,
+        skip_failed: bool = True,
+        in_call: bool = True,
     ) -> NominalModel:
         """Fit on part of the successful runs, calibrate the threshold on the rest."""
         if not successes:
@@ -108,11 +146,14 @@ class NominalModel:
             raise ValueError(f"split left fit={len(fit_eps)} cal={len(cal_eps)} runs")
         per_key: dict[str, list[np.ndarray]] = {}
         durs: dict[str, list[float]] = {}
+        grips: dict[str, list[list[float]]] = {}
         for ep in fit_eps:
-            for key, f in episode_features(ep).items():
+            for key, f in episode_features(ep, skip_failed).items():
                 per_key.setdefault(key, []).append(f)
-            for call, key in zip(ep.calls, call_keys(ep.calls)):
-                if call.tool not in SKIP_TOOLS:
+            for key, g in episode_grippers(ep, skip_failed).items():
+                grips.setdefault(key, []).append(g)
+            for call, key in zip(ep.calls, call_keys(ep.calls, skip_failed)):
+                if scored(call, skip_failed):
                     dur = (call.t_end or 0.0) - (call.t_start or 0.0)
                     durs.setdefault(key, []).append(float(dur))
         keys: dict[str, KeyModel] = {}
@@ -135,11 +176,25 @@ class NominalModel:
             threshold=math.inf,
             alpha=alpha,
             program_sha=successes[0].program_sha,
+            skip_failed=skip_failed,
         )
+        if in_call:
+            for key, runs in grips.items():
+                if len(runs) >= min_samples:
+                    vals = np.concatenate([np.asarray(r, float) for r in runs])
+                    model.grip[key] = (float(vals.mean()), max(float(vals.std()), STD_FLOOR[0]))
+        a_each = alpha / 2 if in_call else alpha
+
+        def conformal(scores: list[float]) -> tuple[float, int]:
+            r = math.ceil((len(scores) + 1) * (1 - a_each))
+            return (scores[r - 1] if r <= len(scores) else math.inf), r
+
         scores = sorted(model.episode_score(e) for e in cal_eps)
         n = len(scores)
-        rank = math.ceil((n + 1) * (1 - alpha))
-        model.threshold = scores[rank - 1] if rank <= n else math.inf
+        model.threshold, rank = conformal(scores)
+        step_scores = sorted(model.episode_step_score(e) for e in cal_eps) if in_call else []
+        if in_call:
+            model.step_threshold, _ = conformal(step_scores)
         model.meta = {
             "features": list(FEATURES),
             "fit_runs": [e.id for e in fit_eps],
@@ -148,6 +203,9 @@ class NominalModel:
             "shrink": shrink,
             "min_samples": min_samples,
             "conformal_rank": rank,
+            "alpha_per_check": a_each,
+            "in_call": in_call,
+            "step_cal_scores": step_scores,
             "note": "threshold is inf when the calibration set is too small for alpha"
             if rank > n
             else "",
@@ -156,14 +214,32 @@ class NominalModel:
 
     def episode_score(self, ep: Episode) -> float:
         best = 0.0
-        for key, f in episode_features(ep).items():
+        for key, f in episode_features(ep, self.skip_failed).items():
             if key in self.keys:
                 best = max(best, self.keys[key].score(f)[0])
         return best
 
+    def step_z(self, key: str, gripper: float) -> float | None:
+        if key not in self.grip:
+            return None
+        mean, std = self.grip[key]
+        return abs(gripper - mean) / std
+
+    def episode_step_score(self, ep: Episode) -> float:
+        best = 0.0
+        for key, g in episode_grippers(ep, self.skip_failed).items():
+            for v in g:
+                z = self.step_z(key, v)
+                if z is not None:
+                    best = max(best, z)
+        return best
+
     def to_dict(self) -> dict[str, Any]:
         return {
-            "schema": "skillwatch.nominal/v1",
+            "schema": "skillwatch.nominal/v2",
+            "skip_failed": self.skip_failed,
+            "grip": {k: list(v) for k, v in self.grip.items()},
+            "step_threshold": None if math.isinf(self.step_threshold) else self.step_threshold,
             "program_sha": self.program_sha,
             "alpha": self.alpha,
             "threshold": None if math.isinf(self.threshold) else self.threshold,
@@ -182,7 +258,11 @@ class NominalModel:
             for k, v in d["keys"].items()
         }
         thr = d.get("threshold")
+        sthr = d.get("step_threshold")
         return cls(
+            grip={k: (float(v[0]), float(v[1])) for k, v in d.get("grip", {}).items()},
+            step_threshold=math.inf if sthr is None else float(sthr),
+            skip_failed=bool(d.get("skip_failed", False)),
             keys=keys,
             durations=d.get("durations", {}),
             threshold=math.inf if thr is None else float(thr),
@@ -206,10 +286,38 @@ class EnvelopeLayer(Layer):
     def __init__(self, model: NominalModel, severity: str = "warn"):
         self.model = model
         self.severity = severity
+        self._in_call_fired: set[str] = set()
+
+    def reset(self, state: State) -> None:
+        self._in_call_fired = set()
+
+    def on_step(self, step: Step, state: State) -> list[Alarm]:
+        call, key = state.active, state.active_key
+        if call is None or key is None or step.gripper is None or key in self._in_call_fired:
+            return []
+        if call.tool in ANCHOR_TOOLS or call.tool in SKIP_TOOLS:
+            return []
+        z = self.model.step_z(key, step.gripper)
+        if z is None or z <= self.model.step_threshold:
+            return []
+        self._in_call_fired.add(key)
+        mean, _ = self.model.grip[key]
+        return [
+            Alarm(
+                self.name,
+                "in_call",
+                self.severity,
+                step.t,
+                f"{key}: gripper {step.gripper:.3f} vs nominal {mean:.3f} during the call "
+                f"(|z| {z:.1f} > {self.model.step_threshold:.1f})",
+                key=key,
+                detail={"z": z, "threshold": self.model.step_threshold, "gripper": step.gripper},
+            )
+        ]
 
     def on_call_end(self, call: Call, key: str, state: State) -> list[Alarm]:
         km = self.model.keys.get(key)
-        if km is None or call.tool in SKIP_TOOLS:
+        if km is None or not scored(call, self.model.skip_failed):
             return []
         f = call_features(call, state.steps_in_call, state.last_step)
         if f is None:
