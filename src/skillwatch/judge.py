@@ -63,9 +63,8 @@ class MockJudge:
 
     def judge(self, episode: Episode, alarms: list[Alarm]) -> Verdict:
         worst = [a for a in alarms if a.severity != "info"]
-        text = (
-            "No model judge configured. "
-            + (f"First alarm: [{worst[0].layer}] {worst[0].message}" if worst else "No alarms.")
+        text = "No model judge configured. " + (
+            f"First alarm: [{worst[0].layer}] {worst[0].message}" if worst else "No alarms."
         )
         return Verdict(None, 0.0, text, "mock")
 
@@ -124,7 +123,9 @@ class MuseJudge:
         for p in pick_keyframes(episode.keyframes, self.max_images):
             data = base64.b64encode(p.read_bytes()).decode("ascii")
             parts.append({"type": "text", "text": f"Keyframe: {p.parent.name}"})
-            parts.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}})
+            parts.append(
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}}
+            )
         return {
             "model": self.model,
             "temperature": 0.0,
@@ -156,8 +157,18 @@ class MuseJudge:
         cached.write_text(json.dumps(data), encoding="utf-8")
         self.ledger.parent.mkdir(parents=True, exist_ok=True)
         with self.ledger.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"ts": time.time(), "who": "skillwatch.judge", "model": self.model,
-                                "tokens": tokens, "latency_s": round(time.time() - t0, 2)}) + "\n")
+            f.write(
+                json.dumps(
+                    {
+                        "ts": time.time(),
+                        "who": "skillwatch.judge",
+                        "model": self.model,
+                        "tokens": tokens,
+                        "latency_s": round(time.time() - t0, 2),
+                    }
+                )
+                + "\n"
+            )
         return data, False
 
     def judge(self, episode: Episode, alarms: list[Alarm]) -> Verdict:
@@ -176,8 +187,9 @@ class MuseJudge:
                 usage={"total_tokens": 0 if hit else int(usage.get("total_tokens", 0))},
             )
         except Exception as exc:  # the monitor never crashes on the model
-            return Verdict(None, 0.0, f"judge unavailable ({type(exc).__name__}: {exc})"[:300],
-                           "fallback")
+            return Verdict(
+                None, 0.0, f"judge unavailable ({type(exc).__name__}: {exc})"[:300], "fallback"
+            )
 
 
 def get_judge(spec: str, **kw: Any) -> Judge:

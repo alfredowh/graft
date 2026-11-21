@@ -40,21 +40,31 @@ def cmd_fit(a: argparse.Namespace) -> None:
         raise SystemExit(f"program {a.program} not found under {a.runs}")
     seeds = set(_ints(a.seeds)) if a.seeds else None
     eps = [load_run(r) for r in groups[a.program]]
-    succ = [e for e in eps if e.label and e.label.success and not e.label.program_error
-            and (seeds is None or e.seed in seeds)]
+    succ = [
+        e
+        for e in eps
+        if e.label
+        and e.label.success
+        and not e.label.program_error
+        and (seeds is None or e.seed in seeds)
+    ]
     model = NominalModel.fit(succ, alpha=a.alpha)
     model.save(Path(a.out))
-    print(f"fitted {len(model.keys)} call keys on {len(model.meta['fit_runs'])} runs, "
-          f"threshold {model.threshold:.2f} from {len(model.meta['cal_runs'])} calibration runs "
-          f"(alpha {a.alpha}) -> {a.out}")
+    print(
+        f"fitted {len(model.keys)} call keys on {len(model.meta['fit_runs'])} runs, "
+        f"threshold {model.threshold:.2f} from {len(model.meta['cal_runs'])} calibration runs "
+        f"(alpha {a.alpha}) -> {a.out}"
+    )
 
 
 def cmd_monitor(a: argparse.Namespace) -> None:
     model = NominalModel.load(Path(a.model)) if a.model else None
     assertions = load_assertions(Path(a.assertions)) if a.assertions else None
-    judge = get_judge(a.judge, token_budget=a.token_budget,
-                      dotenv=Path(a.dotenv) if a.dotenv else None) if a.judge != "mock" else (
-        get_judge("mock"))
+    judge = (
+        get_judge(a.judge, token_budget=a.token_budget, dotenv=Path(a.dotenv) if a.dotenv else None)
+        if a.judge != "mock"
+        else (get_judge("mock"))
+    )
     for run in a.run_dirs:
         ep = load_run(Path(run))
         alarms = Monitor(build_layers(a.layers, model, assertions)).replay(ep)
@@ -64,8 +74,10 @@ def cmd_monitor(a: argparse.Namespace) -> None:
         for al in alarms:
             print(f"  t={al.t:7.2f}  [{al.layer} {al.severity:4}] {al.check}: {al.message}")
         fi = d["first_intervention"]
-        print(f"  decision: {d['strongest']}"
-              + (f", first at t={fi['t']} ({fi['action']})" if fi else ""))
+        print(
+            f"  decision: {d['strongest']}"
+            + (f", first at t={fi['t']} ({fi['action']})" if fi else "")
+        )
         print(f"  judge ({verdict.source}): success={verdict.success} {verdict.explanation}")
         if a.records_out and needs_triage(d, verdict):
             p = write_record(failure_record(ep, alarms, d, verdict), Path(a.records_out))
@@ -73,14 +85,29 @@ def cmd_monitor(a: argparse.Namespace) -> None:
 
 
 def cmd_evaluate(a: argparse.Namespace) -> None:
-    cfg = EvalConfig(test_seeds=_ints(a.test_seeds), alpha=a.alpha,
-                     min_successes=a.min_successes)
-    judge = get_judge(a.judge, token_budget=a.token_budget,
-                      dotenv=Path(a.dotenv) if a.dotenv else None) if a.judge != "mock" else None
+    cfg = EvalConfig(test_seeds=_ints(a.test_seeds), alpha=a.alpha, min_successes=a.min_successes)
+    judge = (
+        get_judge(a.judge, token_budget=a.token_budget, dotenv=Path(a.dotenv) if a.dotenv else None)
+        if a.judge != "mock"
+        else None
+    )
     programs = [p for p in a.programs.split(",") if p] if a.programs else None
     report = evaluate(Path(a.runs), Path(a.out), cfg, programs, judge)
     print((Path(a.out) / "summary.md").read_text(encoding="utf-8"))
     print(f"report -> {Path(a.out) / 'report.json'} ({len(report['programs'])} programs)")
+
+
+def cmd_score(a: argparse.Namespace) -> None:
+    from skillwatch.evaluate import score
+
+    judge = (
+        get_judge(a.judge, token_budget=a.token_budget, dotenv=Path(a.dotenv) if a.dotenv else None)
+        if a.judge != "mock"
+        else None
+    )
+    model = NominalModel.load(Path(a.model))
+    score(Path(a.runs), model, Path(a.out), judge=judge)
+    print((Path(a.out) / "score.md").read_text(encoding="utf-8"))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -122,6 +149,15 @@ def main(argv: list[str] | None = None) -> None:
     e.add_argument("--token-budget", type=int, default=20_000)
     e.add_argument("--dotenv")
     e.set_defaults(fn=cmd_evaluate)
+
+    s = sub.add_parser("score", help="apply one fitted model to labelled runs (no fitting)")
+    s.add_argument("--runs", required=True)
+    s.add_argument("--model", required=True)
+    s.add_argument("--out", required=True)
+    s.add_argument("--judge", default="mock", help="mock | muse-spark (spends tokens)")
+    s.add_argument("--token-budget", type=int, default=20_000)
+    s.add_argument("--dotenv")
+    s.set_defaults(fn=cmd_score)
 
     args = p.parse_args(argv)
     args.fn(args)

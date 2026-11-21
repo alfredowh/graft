@@ -52,8 +52,11 @@ class AlarmPolicy:
 
     def action(self, alarm: Alarm) -> str:
         for r in self.rules:
-            if (r.layer in ("*", alarm.layer) and fnmatch.fnmatch(alarm.check, r.check)
-                    and r.severity in ("*", alarm.severity)):
+            if (
+                r.layer in ("*", alarm.layer)
+                and fnmatch.fnmatch(alarm.check, r.check)
+                and r.severity in ("*", alarm.severity)
+            ):
                 act = r.action
                 break
         else:
@@ -103,8 +106,10 @@ def failure_record(
         "decision": decision,
         "alarms": [a.to_dict() for a in alarms],
         "verdict": verdict.to_dict() if verdict else None,
-        "calls": [{"i": c.index, "tool": c.tool, "ok": c.ok, "failure_code": c.failure_code}
-                  for c in episode.calls],
+        "calls": [
+            {"i": c.index, "tool": c.tool, "ok": c.ok, "failure_code": c.failure_code}
+            for c in episode.calls
+        ],
     }
 
 

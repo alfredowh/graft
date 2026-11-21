@@ -24,8 +24,19 @@ from skillwatch.monitor import Alarm, Layer, State
 from skillwatch.trace import Call, Step
 
 WHEN = ("step", "call_end", "end")
-_SAFE_BUILTINS = {"abs": abs, "min": min, "max": max, "len": len, "any": any, "all": all,
-                  "round": round, "sum": sum, "bool": bool, "float": float, "int": int}
+_SAFE_BUILTINS = {
+    "abs": abs,
+    "min": min,
+    "max": max,
+    "len": len,
+    "any": any,
+    "all": all,
+    "round": round,
+    "sum": sum,
+    "bool": bool,
+    "float": float,
+    "int": int,
+}
 
 
 @dataclass(frozen=True)
@@ -142,33 +153,78 @@ class ProgramLayer(Layer):
             if call.t_start is not None and step.t - call.t_start > limit:
                 self._timed_out.add(key)
                 out.append(
-                    Alarm(self.name, "call_timeout", "stop", step.t,
-                          f"{key} running {step.t - call.t_start:.1f} s > limit {limit:.1f} s",
-                          key=key, detail={"limit_s": limit})
+                    Alarm(
+                        self.name,
+                        "call_timeout",
+                        "stop",
+                        step.t,
+                        f"{key} running {step.t - call.t_start:.1f} s > limit {limit:.1f} s",
+                        key=key,
+                        detail={"limit_s": limit},
+                    )
                 )
         for a in self.assertions:
             if a.when == "step":
-                out += self._check(a, step.t, {"step": _step_dict(step), "call": None,
-                                               "calls": self._call_dicts, "result": {}}, key)
+                out += self._check(
+                    a,
+                    step.t,
+                    {
+                        "step": _step_dict(step),
+                        "call": None,
+                        "calls": self._call_dicts,
+                        "result": {},
+                    },
+                    key,
+                )
         return out
 
     def on_call_end(self, call: Call, key: str, state: State) -> list[Alarm]:
         out: list[Alarm] = []
         t = state.t
         if not call.ok:
-            out.append(Alarm(self.name, "call_failed", "warn", t,
-                             f"{key} returned not ok ({call.failure_code or call.error or '?'})",
-                             key=key, detail={"failure_code": call.failure_code}))
-        if (self.flag_unexpected and self.nominal is not None and call.tool not in SKIP_TOOLS
-                and key not in self.nominal.durations and "unexpected_call" not in self._fired):
+            out.append(
+                Alarm(
+                    self.name,
+                    "call_failed",
+                    "warn",
+                    t,
+                    f"{key} returned not ok ({call.failure_code or call.error or '?'})",
+                    key=key,
+                    detail={"failure_code": call.failure_code},
+                )
+            )
+        if (
+            self.flag_unexpected
+            and self.nominal is not None
+            and call.tool not in SKIP_TOOLS
+            and key not in self.nominal.durations
+            and "unexpected_call" not in self._fired
+        ):
             self._fired.add("unexpected_call")
-            out.append(Alarm(self.name, "unexpected_call", "warn", t,
-                             f"{key} never occurred in successful runs", key=key))
+            out.append(
+                Alarm(
+                    self.name,
+                    "unexpected_call",
+                    "warn",
+                    t,
+                    f"{key} never occurred in successful runs",
+                    key=key,
+                )
+            )
         cd = _call_dict(call, key)
         for a in self.assertions:
             if a.when == "call_end" and (a.tool is None or a.tool == call.tool):
-                out += self._check(a, t, {"step": _step_dict(state.last_step), "call": cd,
-                                          "calls": self._call_dicts, "result": {}}, key)
+                out += self._check(
+                    a,
+                    t,
+                    {
+                        "step": _step_dict(state.last_step),
+                        "call": cd,
+                        "calls": self._call_dicts,
+                        "result": {},
+                    },
+                    key,
+                )
         self._call_dicts.append(cd)
         return out
 
@@ -176,11 +232,27 @@ class ProgramLayer(Layer):
         out: list[Alarm] = []
         r = state.result
         if r.get("_ok") is False or r.get("_error"):
-            out.append(Alarm(self.name, "program_error", "stop", state.t,
-                             f"program did not finish cleanly: {str(r.get('_error'))[:200]}"))
+            out.append(
+                Alarm(
+                    self.name,
+                    "program_error",
+                    "stop",
+                    state.t,
+                    f"program did not finish cleanly: {str(r.get('_error'))[:200]}",
+                )
+            )
         result = {k: v for k, v in r.items() if not k.startswith("_")}
         for a in self.assertions:
             if a.when == "end":
-                out += self._check(a, state.t, {"step": _step_dict(state.last_step), "call": None,
-                                                "calls": self._call_dicts, "result": result}, None)
+                out += self._check(
+                    a,
+                    state.t,
+                    {
+                        "step": _step_dict(state.last_step),
+                        "call": None,
+                        "calls": self._call_dicts,
+                        "result": result,
+                    },
+                    None,
+                )
         return out

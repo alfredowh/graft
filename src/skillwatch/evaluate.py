@@ -225,11 +225,120 @@ def summary_markdown(report: dict[str, Any]) -> str:
                 f"{'n/a' if lead is None else f'{lead:.1f}'} |"
             )
         last = list(res["configs"].values())[-1]
-        lines += ["", f"false alarms by check: {last['false_alarm_checks'] or 'none'}",
-                  f"failures caught by check: {last['detecting_checks'] or 'none'}", ""]
+        lines += [
+            "",
+            f"false alarms by check: {last['false_alarm_checks'] or 'none'}",
+            f"failures caught by check: {last['detecting_checks'] or 'none'}",
+            "",
+        ]
         if "judge" in res:
             lines += [f"L3 judge: {res['judge']}", ""]
     return "\n".join(lines)
+
+
+def score(
+    root: Path,
+    model: NominalModel,
+    out_dir: Path,
+    configs: tuple[str, ...] = EvalConfig.configs,
+    judge: Judge | None = None,
+    group_by: str = "condition",
+) -> dict[str, Any]:
+    """Apply one fixed model to every labelled run under `root` (no fitting on these runs).
+
+    Runs are grouped by the folder two levels above `run/` (the collect script's condition)."""
+    eps = [load_run(r) for r in find_runs(root)]
+    eps = [e for e in eps if e.label is not None and e.steps]
+    if model.program_sha:
+        other = [
+            e.id for e in eps if e.program_sha and e.program_sha[:12] != model.program_sha[:12]
+        ]
+        if other:
+            raise ValueError(f"{len(other)} runs are from another program than the model")
+    per_config: dict[str, Any] = {}
+    episodes: list[dict[str, Any]] = []
+    for config in configs:
+        rows = []
+        for ep in eps:
+            alarms = Monitor(build_layers(config, model)).replay(ep)
+            d = decide(alarms)
+            first = d["first_intervention"]
+            rel = ep.path.relative_to(root).parts if ep.path else ()
+            row = {
+                "episode": ep.id,
+                "group": rel[0] if rel else None,
+                "seed": ep.seed,
+                "success": ep.label.success,
+                "program_error": ep.label.program_error,
+                "flagged": d["strongest"] in ("ask_human", "stop"),
+                "t_flag": first["t"] if first else None,
+                "check": f"{first['alarm']['layer']}:{first['alarm']['check']}" if first else None,
+                "duration": ep.duration,
+            }
+            rows.append(row)
+            if config == configs[-1]:
+                episodes.append({**row, "alarms": [a.to_dict() for a in alarms]})
+        per_config[config] = _metrics(rows)
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in episodes:
+        groups[str(row["group"])].append(row)
+    report: dict[str, Any] = {
+        "schema": "skillwatch.score/v1",
+        "runs_root": str(root),
+        "model_program": model.program_sha,
+        "model_alpha": model.alpha,
+        "model_threshold": model.threshold,
+        "n_runs": len(eps),
+        "seeds": sorted({e.seed for e in eps if e.seed is not None}),
+        "configs": per_config,
+        "by_group": {g: _metrics(rs) for g, rs in sorted(groups.items())},
+        "episodes": episodes,
+    }
+    if judge is not None and not isinstance(judge, MockJudge):
+        known = []
+        for ep, row in zip(eps, episodes):
+            v = judge.judge(ep, [])
+            row["verdict"] = v.to_dict()
+            if v.success is not None:
+                known.append(v.success == ep.label.success)
+        report["judge"] = {
+            "answered": len(known),
+            "abstained": len(eps) - len(known),
+            "accuracy": sum(known) / len(known) if known else None,
+            "tokens": sum(r["verdict"]["usage"].get("total_tokens", 0) for r in episodes),
+        }
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "score.json").write_text(json.dumps(report, indent=1, default=str), "utf-8")
+    lines = [
+        "# skillwatch score",
+        "",
+        f"{len(eps)} runs under {root}, seeds {report['seeds']}; model {model.program_sha} "
+        f"(alpha {model.alpha}, L2 threshold {model.threshold:.1f}); no fitting on these runs.",
+        "",
+        "| layers | fail / ok | TPR | false alarms | bal. acc | flag at (median fraction) | "
+        "lead time (s) |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for name, m in [
+        *per_config.items(),
+        *((f"group {g}", m) for g, m in report["by_group"].items()),
+    ]:
+        frac, lead = m["median_flag_time_fraction"], m["median_lead_time_s"]
+        lines.append(
+            f"| {name} | {m['n_failure']} / {m['n_success']} | {_pct(m['tpr'])} | {_pct(m['fpr'])} "
+            f"| {_pct(m['balanced_accuracy'])} | {'n/a' if frac is None else f'{frac:.2f}'} | "
+            f"{'n/a' if lead is None else f'{lead:.1f}'} |"
+        )
+    last = list(per_config.values())[-1]
+    lines += [
+        "",
+        f"false alarms by check: {last['false_alarm_checks'] or 'none'}",
+        f"failures caught by check: {last['detecting_checks'] or 'none'}",
+    ]
+    if "judge" in report:
+        lines += [f"L3 judge: {report['judge']}"]
+    (out_dir / "score.md").write_text("\n".join(lines) + "\n", "utf-8")
+    return report
 
 
 def load_episodes(runs: list[Path]) -> list[Episode]:
