@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import argparse
-import json
 from collections import Counter
 from pathlib import Path
 
-from skillwatch.adapters.aspire import load_run
+from skillwatch.adapters import load as load_run
 from skillwatch.envelope import NominalModel
 from skillwatch.evaluate import EvalConfig, build_layers, evaluate, index_runs
 from skillwatch.judge import get_judge
@@ -26,10 +25,10 @@ def cmd_runs(a: argparse.Namespace) -> None:
     for sha, runs in sorted(groups.items(), key=lambda kv: -len(kv[1]))[: a.top]:
         c: Counter = Counter()
         for r in runs:
-            o = json.loads((r / "outcome.json").read_text(encoding="utf-8"))
-            meta = json.loads((r / "run.json").read_text(encoding="utf-8"))
-            c[(meta.get("seed"), "ok" if o.get("task_success") else "fail")] += 1
-        seeds = sorted({s for s, _ in c})
+            ep = load_run(r)
+            ok = ep.label.success if ep.label else None
+            c[(ep.seed, "ok" if ok else "fail")] += 1
+        seeds = sorted({s for s, _ in c}, key=lambda x: (x is None, x))
         per = " ".join(f"{s}:{c[(s, 'ok')]}/{c[(s, 'fail')]}" for s in seeds)
         print(f"{sha:14} {len(runs):5}  {per}")
 

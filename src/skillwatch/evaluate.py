@@ -17,7 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from skillwatch.adapters.aspire import find_runs, load_run
+from skillwatch.adapters import find_runs, kind
+from skillwatch.adapters import load as load_run
 from skillwatch.envelope import EnvelopeLayer, NominalModel
 from skillwatch.judge import Judge, MockJudge
 from skillwatch.monitor import Layer, Monitor
@@ -28,8 +29,12 @@ from skillwatch.trace import Episode
 
 
 def program_sha(run: Path) -> str | None:
+    """Program id of a run: hash of source/program.py for ASPIRE, else what the adapter reports."""
     p = run / "source" / "program.py"
-    return hashlib.sha256(p.read_bytes()).hexdigest()[:12] if p.exists() else None
+    if kind(run) == "aspire":
+        return hashlib.sha256(p.read_bytes()).hexdigest()[:12] if p.exists() else None
+    sha = load_run(run).program_sha
+    return sha[:12] if sha else None
 
 
 def index_runs(root: Path) -> dict[str, list[Path]]:
