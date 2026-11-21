@@ -1,0 +1,131 @@
+"""skillwatch command line: runs, fit, monitor, evaluate."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from collections import Counter
+from pathlib import Path
+
+from skillwatch.adapters.aspire import load_run
+from skillwatch.envelope import NominalModel
+from skillwatch.evaluate import EvalConfig, build_layers, evaluate, index_runs
+from skillwatch.judge import get_judge
+from skillwatch.monitor import Monitor
+from skillwatch.policy import decide, failure_record, needs_triage, write_record
+from skillwatch.program import load_assertions
+
+
+def _ints(s: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in s.split(",") if x.strip())
+
+
+def cmd_runs(a: argparse.Namespace) -> None:
+    groups = index_runs(Path(a.runs))
+    print(f"{'program':14} {'runs':>5}  success/fail per seed")
+    for sha, runs in sorted(groups.items(), key=lambda kv: -len(kv[1]))[: a.top]:
+        c: Counter = Counter()
+        for r in runs:
+            o = json.loads((r / "outcome.json").read_text(encoding="utf-8"))
+            meta = json.loads((r / "run.json").read_text(encoding="utf-8"))
+            c[(meta.get("seed"), "ok" if o.get("task_success") else "fail")] += 1
+        seeds = sorted({s for s, _ in c})
+        per = " ".join(f"{s}:{c[(s, 'ok')]}/{c[(s, 'fail')]}" for s in seeds)
+        print(f"{sha:14} {len(runs):5}  {per}")
+
+
+def cmd_fit(a: argparse.Namespace) -> None:
+    groups = index_runs(Path(a.runs))
+    if a.program not in groups:
+        raise SystemExit(f"program {a.program} not found under {a.runs}")
+    seeds = set(_ints(a.seeds)) if a.seeds else None
+    eps = [load_run(r) for r in groups[a.program]]
+    succ = [e for e in eps if e.label and e.label.success and not e.label.program_error
+            and (seeds is None or e.seed in seeds)]
+    model = NominalModel.fit(succ, alpha=a.alpha)
+    model.save(Path(a.out))
+    print(f"fitted {len(model.keys)} call keys on {len(model.meta['fit_runs'])} runs, "
+          f"threshold {model.threshold:.2f} from {len(model.meta['cal_runs'])} calibration runs "
+          f"(alpha {a.alpha}) -> {a.out}")
+
+
+def cmd_monitor(a: argparse.Namespace) -> None:
+    model = NominalModel.load(Path(a.model)) if a.model else None
+    assertions = load_assertions(Path(a.assertions)) if a.assertions else None
+    judge = get_judge(a.judge, token_budget=a.token_budget,
+                      dotenv=Path(a.dotenv) if a.dotenv else None) if a.judge != "mock" else (
+        get_judge("mock"))
+    for run in a.run_dirs:
+        ep = load_run(Path(run))
+        alarms = Monitor(build_layers(a.layers, model, assertions)).replay(ep)
+        d = decide(alarms)
+        verdict = judge.judge(ep, alarms)
+        print(f"\n== {ep.id} (seed {ep.seed}, program {ep.program_sha})")
+        for al in alarms:
+            print(f"  t={al.t:7.2f}  [{al.layer} {al.severity:4}] {al.check}: {al.message}")
+        fi = d["first_intervention"]
+        print(f"  decision: {d['strongest']}"
+              + (f", first at t={fi['t']} ({fi['action']})" if fi else ""))
+        print(f"  judge ({verdict.source}): success={verdict.success} {verdict.explanation}")
+        if a.records_out and needs_triage(d, verdict):
+            p = write_record(failure_record(ep, alarms, d, verdict), Path(a.records_out))
+            print(f"  failure record -> {p}")
+
+
+def cmd_evaluate(a: argparse.Namespace) -> None:
+    cfg = EvalConfig(test_seeds=_ints(a.test_seeds), alpha=a.alpha,
+                     min_successes=a.min_successes)
+    judge = get_judge(a.judge, token_budget=a.token_budget,
+                      dotenv=Path(a.dotenv) if a.dotenv else None) if a.judge != "mock" else None
+    programs = [p for p in a.programs.split(",") if p] if a.programs else None
+    report = evaluate(Path(a.runs), Path(a.out), cfg, programs, judge)
+    print((Path(a.out) / "summary.md").read_text(encoding="utf-8"))
+    print(f"report -> {Path(a.out) / 'report.json'} ({len(report['programs'])} programs)")
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="skillwatch", description=__doc__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    r = sub.add_parser("runs", help="list programs found under a runs folder")
+    r.add_argument("--runs", required=True)
+    r.add_argument("--top", type=int, default=15)
+    r.set_defaults(fn=cmd_runs)
+
+    f = sub.add_parser("fit", help="fit the nominal envelope (L1 timeouts + L2) for one program")
+    f.add_argument("--runs", required=True)
+    f.add_argument("--program", required=True, help="program sha (see `runs`)")
+    f.add_argument("--seeds", default="", help="comma list of seeds to fit on (default all)")
+    f.add_argument("--alpha", type=float, default=0.05, help="target false-alarm rate")
+    f.add_argument("--out", required=True)
+    f.set_defaults(fn=cmd_fit)
+
+    m = sub.add_parser("monitor", help="replay run folders through the monitor")
+    m.add_argument("run_dirs", nargs="+")
+    m.add_argument("--model", help="nominal model json from `fit`")
+    m.add_argument("--layers", default="L0+L1+L2")
+    m.add_argument("--assertions", help="json list of assertions or ANTS constraints")
+    m.add_argument("--judge", default="mock", help="mock | muse-spark")
+    m.add_argument("--token-budget", type=int, default=20_000)
+    m.add_argument("--dotenv", help="file with META_API_KEY=..., e.g. ../.env")
+    m.add_argument("--records-out", help="write failure records here")
+    m.set_defaults(fn=cmd_monitor)
+
+    e = sub.add_parser("evaluate", help="fit on dev seeds, measure on test seeds")
+    e.add_argument("--runs", required=True)
+    e.add_argument("--out", required=True)
+    e.add_argument("--programs", default="", help="comma list of program shas (default: all)")
+    e.add_argument("--test-seeds", default="52,54,56,58")
+    e.add_argument("--alpha", type=float, default=0.05)
+    e.add_argument("--min-successes", type=int, default=20)
+    e.add_argument("--judge", default="mock", help="mock | muse-spark (spends tokens)")
+    e.add_argument("--token-budget", type=int, default=20_000)
+    e.add_argument("--dotenv")
+    e.set_defaults(fn=cmd_evaluate)
+
+    args = p.parse_args(argv)
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()
