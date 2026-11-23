@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G1 Cell Studio</title>
+<link rel="stylesheet" href="/static/studio.css">
+<script src="https://cdn.jsdelivr.net/npm/blockly@10.4.3/blockly.min.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">◆</span> G1 Cell Studio <span class="sub">task · environment · behavior tree · live</span></div>
+  <div class="validity" id="validity">…</div>
+  <div class="actions">
+    <button id="btnOpen" class="ghost" title="Open a saved tree">Open</button>
+    <button id="btnSave" class="ghost" title="Save this tree under data/g1_studio/trees">Save</button>
+    <button id="btnXml" class="ghost" title="BehaviorTree.CPP v4 XML (opens in Groot2)">Export XML</button>
+    <button id="btnRun" class="run">▶ Run live</button>
+    <button id="btnStop" class="stop" disabled>■ Stop</button>
+    <span class="pill" id="statusPill">idle</span>
+  </div>
+</header>
+<div class="banner" id="banner" hidden></div>
+
+<main class="grid">
+  <aside class="left" id="left">
+    <section class="card" data-step="1">
+      <h2><span class="num">1</span>Task</h2>
+      <div id="tasks" class="choices"></div>
+      <dl class="kv" id="taskInfo"></dl>
+    </section>
+
+    <section class="card" data-step="2">
+      <h2><span class="num">2</span>Environment</h2>
+      <div id="envs" class="choices"></div>
+      <h4 class="sub">Workstations <span class="hint">the robot visits them in this order</span></h4>
+      <div class="cellPick" id="cellPick"></div>
+      <div class="row">
+        <label>Layout seed <input type="number" id="seed" value="1000" min="0" max="99999"></label>
+        <button id="btnDice" class="ghost small" title="random held-out layout (1000-1999)">⚄ held-out</button>
+      </div>
+      <p class="hint">Seeds 1000+ are the held-out layouts of the evaluation (never in training data).</p>
+      <p class="noBowl" id="noBowl" hidden>No workstation has the bowl task: the table map and scene editor are for the bowl and plate. The seed still jitters the task objects (±1.2 cm, ±8°).</p>
+      <div class="mapWrap">
+        <svg id="layoutMap" class="map editable" viewBox="0 0 280 210" role="img" aria-label="Table layout, top-down; drag the bowl, plate and obstacles"></svg>
+        <span class="mapBadge" id="mapBadge">seed layout</span>
+      </div>
+      <div class="row sceneBar">
+        <label class="check small"><input type="checkbox" id="sceneEdit"> edit scene (drag objects)</label>
+        <button id="btnObstacle" class="ghost small" title="add a box obstacle on the table">+ obstacle</button>
+        <button id="btnSceneReset" class="ghost small" title="back to the seed's layout">reset to seed</button>
+      </div>
+      <div class="row" id="sceneRow" hidden>
+        <label class="narrow">bowl yaw ° <input type="number" id="bowlYaw" value="0" step="15" min="-180" max="180"></label>
+        <span class="hint" id="scenePos"></span>
+      </div>
+      <ul class="obstacles" id="obstacles"></ul>
+      <ul class="sceneMsgs" id="sceneMsgs"></ul>
+      <div class="row">
+        <label>Robot starts at
+          <select id="start"><option value="dock">dock</option><option value="workstation">workstation 1</option></select>
+        </label>
+      </div>
+      <h4 class="sub">Faults <span class="hint">trigger: step of the first policy block that runs</span></h4>
+      <ol class="faults" id="faults"></ol>
+      <div class="row">
+        <select id="faultAdd" aria-label="add a fault">
+          <option value="">+ add fault…</option>
+        </select>
+      </div>
+      <div class="row">
+        <label>Pace
+          <select id="pace"><option value="realtime">real time</option><option value="max">as fast as possible</option></select>
+        </label>
+        <label class="check"><input type="checkbox" id="hd"> HD video</label>
+      </div>
+      <ul class="simp" id="simp"></ul>
+    </section>
+
+    <section class="card" data-step="3">
+      <h2><span class="num">3</span>Policies &amp; recovery</h2>
+      <div id="builder"></div>
+    </section>
+
+    <section class="card" data-step="4">
+      <h2><span class="num">4</span>Monitor</h2>
+      <div id="monitors"></div>
+    </section>
+
+    <section class="card" data-step="5">
+      <h2><span class="num">5</span>Failure cases</h2>
+      <p class="hint">FMEA-style catalog: each case is a scene + faults. Cells show the logged
+        outcome per tree version (handled / runs). Click a cell to load the case and that tree.</p>
+      <div id="fcases"></div>
+    </section>
+  </aside>
+
+  <section class="center">
+    <div class="editorHead">
+      <span class="title">Behavior tree</span>
+      <span class="legend">
+        <i style="--c:var(--k-main)"></i>skill <i style="--c:var(--k-policy)"></i>policy
+        <i style="--c:var(--k-action)"></i>action <i style="--c:var(--k-cond)"></i>condition
+        <span class="sep">|</span>
+        <i style="--c:var(--s-run)"></i>running <i style="--c:var(--s-ok)"></i>success <i style="--c:var(--s-fail)"></i>failure
+      </span>
+      <span class="editHint" id="editHint">drag blocks from the left palette · right-click a block to collapse or disable it</span>
+    </div>
+    <div id="blockly"></div>
+    <div class="timelineWrap">
+      <div class="tlHead"><span class="title">Timeline</span><span class="hint" id="tlHint">robot time · rows appear as nodes run</span></div>
+      <svg id="timeline" role="img" aria-label="Execution timeline"></svg>
+    </div>
+  </section>
+
+  <aside class="right">
+    <div class="live">
+      <div class="videoBox">
+        <img id="vidOverview" src="/video/overview.mjpg" alt="live overview camera">
+        <div class="overlay"><span id="ovTime">t = 0.0 s</span><span id="ovNode"></span></div>
+      </div>
+      <div class="liveCtl" id="liveCtl" hidden>
+        <span class="t">Live faults</span>
+        <button id="liveSlip" class="ghost small" title="the hand loses the bowl now (only while holding it)">slip now</button>
+        <button id="livePush" class="ghost small" title="push the bowl 5 cm to the robot's left">push bowl 5 cm</button>
+        <button id="livePlate" class="ghost small" title="push the plate 6 cm forward">push plate 6 cm</button>
+        <span class="hint">or drag the bowl / plate on the layout map</span>
+      </div>
+      <div class="twoUp">
+        <figure><img id="vidHead" src="/video/head.mjpg" alt="head camera"><figcaption>head camera (what the policy sees)</figcaption></figure>
+        <figure><svg id="twinMap" class="map" viewBox="0 0 280 210" role="img" aria-label="Camera twin, top-down"></svg><figcaption id="twinCap">camera twin · waiting for a look</figcaption></figure>
+      </div>
+    </div>
+    <div class="card result" id="result"><h3>Result</h3><p class="hint">Run a tree to see the outcome.</p></div>
+    <div class="card monitorLive" id="monitorLive" hidden></div>
+    <div class="card logCard">
+      <h3>Event log <label class="check small"><input type="checkbox" id="verbose"> node starts</label></h3>
+      <ol id="log"></ol>
+    </div>
+    <div class="card runsCard">
+      <h3>Logged runs</h3>
+      <ol id="runs"></ol>
+    </div>
+  </aside>
+</main>
+
+<div class="modal" id="askModal" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="askTitle">
+    <h3 id="askTitle">The robot asks for help</h3>
+    <p id="askQ"></p>
+    <p class="hint">Countdown: <b id="askLeft">0</b> s, then the tree gives up.</p>
+    <div class="dlgBtns">
+      <button id="askPlaced" class="run">I fixed it by hand</button>
+      <button id="askNo" class="ghost">I can't help</button>
+    </div>
+    <p class="hint">"Fixed by hand" finishes the task in the simulation (bowl onto the plate, ordered boxes into the tray, part into the drawer and drawer shut) and is logged as a human intervention.</p>
+  </div>
+</div>
+
+<div class="modal" id="openModal" hidden>
+  <div class="dialog">
+    <h3>Open a saved tree</h3>
+    <ol id="treeList" class="treeList"></ol>
+    <div class="dlgBtns"><button id="openClose" class="ghost">Close</button></div>
+  </div>
+</div>
+
+<script src="/static/studio.js"></script>
+</body>
+</html>
