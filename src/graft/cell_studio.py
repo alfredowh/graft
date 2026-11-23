@@ -17,6 +17,7 @@ import io
 import json
 import os
 import queue
+import re
 import threading
 import time
 import traceback
@@ -407,11 +408,10 @@ def make_handler(state: State):
                 return self._file(TREES / (Path(u.path[11:]).name + ".json"), "application/json")
             if u.path.startswith("/runs/"):
                 parts = Path(u.path[6:]).parts
-                if len(parts) == 2 and parts[1] in (
-                    "run.mp4",
-                    "head.mp4",
-                    "bt_log.json",
-                    "tree.xml",
+                name = parts[1] if len(parts) == 2 else ""
+                rehearsal = re.fullmatch(r"rehearsal_\d{2}\.mp4", name)
+                if len(parts) == 2 and (
+                    rehearsal or parts[1] in ("run.mp4", "head.mp4", "bt_log.json", "tree.xml")
                 ):
                     ctype = {
                         "mp4": "video/mp4",

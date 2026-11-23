@@ -115,10 +115,16 @@
 
   <aside class="right">
     <div class="live">
-      <div class="videoBox">
+      <div class="videoBox robotView">
         <img id="vidOverview" src="/video/overview.mjpg" alt="live overview camera">
+        <span class="viewTag robot" title="The MuJoCo simulation stands in for the real robot and cell. The tree only sees it through the head camera.">ROBOT · simulated (stands in for the real cell)</span>
         <div class="overlay"><span id="ovTime">t = 0.0 s</span><span id="ovNode"></span></div>
       </div>
+      <figure class="twinView" id="twinView" hidden>
+        <video id="vidTwin" muted loop autoplay playsinline></video>
+        <span class="viewTag twin" title="A separate simulation built only from what the head camera measured; the program is tried here before the robot moves.">DIGITAL TWIN · rehearsal</span>
+        <figcaption id="twinVidCap"></figcaption>
+      </figure>
       <div class="liveCtl" id="liveCtl" hidden>
         <span class="t">Live faults</span>
         <button id="liveSlip" class="ghost small" title="the hand loses the bowl now (only while holding it)">slip now</button>

@@ -552,14 +552,48 @@ class RehearseLeaf(Leaf):
             self.ctx.log("recovery_skip", node=self.name, reason="no twin: add 'look' first")
             self.result = False
             return
-        sim_twin = T.build_twin(tw)
+        ctx = self.ctx
+        video = ctx.render  # studio runs: show the rehearsal; headless catalog runs: skip
+        sim_twin = T.build_twin(tw, render=False)
+        rend = mujoco.Renderer(sim_twin.model, *REHEARSAL_SIZE) if video else None
+        frames = []
         for a, _ in E.CodePolicy(sim_twin).actions():
             sim_twin.step(a)
+            if rend is not None:
+                frames.append(twin_frame(sim_twin, rend))
         verdict = sim_twin.success()
-        self.ctx.log("twin_rehearsal", node=self.name, **verdict)
+        extra = {}
+        if frames:
+            ctx.rehearsals = getattr(ctx, "rehearsals", 0) + 1
+            name = f"rehearsal_{ctx.rehearsals:02d}.mp4"
+            imageio.mimwrite(ctx.out / name, frames, fps=S.CTRL_HZ * 2, macro_block_size=8)
+            extra = {"video": name, "frames": len(frames)}
+        if rend is not None:
+            rend.close()
+        ctx.log("twin_rehearsal", node=self.name, **verdict, **extra)
         self.result = verdict["success"]
         return
         yield
+
+
+REHEARSAL_SIZE = (360, 480)  # height, width
+TWIN_TINT = np.array([0.45, 0.85, 1.0], np.float32)  # cyan: the digital twin, not the robot
+
+
+def twin_frame(st: S.Station, rend: mujoco.Renderer) -> np.ndarray:
+    """One frame of a twin rehearsal: the same view as the live overview, without the decor (the
+    twin only holds what the camera measured), tinted cyan with scan lines so it never reads as
+    the robot's own camera."""
+    cam = mujoco.MjvCamera()
+    p = st.data.body("pelvis").xpos
+    cam.lookat[:] = [0.6 * p[0] + 0.15, 0.6 * p[1] - 0.05, 0.78]
+    cam.distance, cam.azimuth, cam.elevation = 1.6, 215, -30
+    rend.update_scene(st.data, camera=cam, scene_option=S.POLICY_VIEW)
+    img = rend.render().astype(np.float32)
+    gray = img.mean(axis=2, keepdims=True)
+    out = 0.2 * img + 0.8 * gray * TWIN_TINT + np.array([0, 10, 25], np.float32)
+    out[::4] *= 0.82  # scan lines
+    return np.clip(out, 0, 255).astype(np.uint8)
 
 
 class AskHumanLeaf(Leaf):

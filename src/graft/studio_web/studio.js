@@ -968,6 +968,19 @@ function onEvent(e) {
     drawTwin();
     S.marks.push({ t: e.t, c: "#60a5fa", label: "twin" });
   }
+  if (e.kind === "twin_rehearsal") {
+    S.marks.push({ t: e.t, c: "#22d3ee", label: "rehearsal" });
+    if (e.video && S.runName) {
+      const v = $("#vidTwin");
+      v.src = `/runs/${encodeURIComponent(S.runName)}/${e.video}?t=${Date.now()}`;
+      v.play().catch(() => {});
+      $("#twinView").hidden = false;
+      const cap = $("#twinVidCap");
+      cap.className = e.success ? "ok" : "fail";
+      cap.textContent = `rehearsal @ ${e.t.toFixed(1)} s robot time (planned in the twin, the robot waits): ` +
+        (e.success ? `bowl ${cm(e.bowl_to_plate_xy_m)} from the plate in the twin → run it on the robot` : `failed in the twin (${cm(e.bowl_to_plate_xy_m)}) → skip this recovery`);
+    }
+  }
   if (e.kind === "disturbance") S.marks.push({ t: e.t, c: "#f87171", label: e.etype });
   if (e.kind === "monitor_alarm") {
     S.marks.push({ t: e.t, c: "#fb923c", label: "alarm" });
@@ -1034,9 +1047,11 @@ function connectSSE() {
     const msg = JSON.parse(m.data);
     if (msg.type === "run_start") {
       S.runSpec = msg.spec;
+      S.runName = msg.run;
       labelsFrom(msg.spec);
       resetLive(false);
       S.twin = null; drawTwin();
+      $("#twinView").hidden = true; $("#vidTwin").removeAttribute("src");
       $("#monitorLive").hidden = true; $("#monitorLive").className = "card monitorLive";
       $("#result").innerHTML = `<h3>Result</h3><p class="hint">Running ${esc(msg.run)} …</p>`;
       setRunning(true);
