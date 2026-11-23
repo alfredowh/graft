@@ -151,13 +151,13 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
   looks: moved more than 3 cm, at least 26 %; not moved, at most 9.4 %). The same run then
   recovers (2.0 cm, `scene_plate_move_code_v3`); the parity case is unchanged. The deployment
   matrix (`tools/g1/bt.py`) keeps the old rule; none of its cells moves the plate.
-- **Failure-case catalog (FMEA-style):** `tools/g1/failure_cases.py` lists 12 failure modes, each
+- **Failure-case catalog (FMEA-style):** `tools/g1/failure_cases.py` lists 24 failure modes (bowl F01-F12, below; pack and drawer F13-F24 under Workstations and tasks), each
   with cause (the injected scene + faults), effect, expected detection, reaction and origin
   (designed, or found in the studio). `tools.g1.failure_catalog` runs every case against tree
   versions (held-out seeds 1000-1002; scene cases once) and logs a verdict per run, worst first:
   *false done* (tree said done, truth not), escalated, *false reject* (truth done within 4.5 cm,
-  the 3 cm camera check refused it), recovered, main. The studio's card 5 shows the newest run and
-  loads a case + tree into the editor. Tree versions: `code_v1` = look trusts the plate memory
+  the 3 cm camera check refused it), recovered, main. The studio's card 5 merges every logged run (columns v1 / v2 /
+  VLA v2, each row with its own task's tree) and loads a case + tree into the editor. Tree versions: `code_v1` = look trusts the plate memory
   (before the fix), `code_v2` = footprint test, `smolvla_v2`. Run `data/g1_studio/catalog/v1_v2`
   (90 runs), handled / runs:
 
@@ -214,10 +214,43 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
     drawer + bowl, pack + bowl, bowl + drawer, pack alone and drawer alone. Pack + drawer, also
     run live in the studio, took 102.3 s of robot time. Rerunning F01/F06/F08 after the simulator
     change gave the logged verdicts for the code trees.
-  - Not yet: failure cases for these tasks (wrong item, missing item, tray moved, drawer
-    jammed), faults scheduled from the studio's map for task objects (the fault list accepts them:
-    push / move / slip on the boxes and the tray), starting at workstation 2, carrying an object
-    between workstations.
+  - **Failure cases F13-F24** (pack F13-F18, drawer F19-F24) run on a one-workstation cell of
+    their task. New fault types: `jam` (the drawer cannot open past `max_open_m`) and `shut` (the
+    drawer is closed by someone); any fault can name the block it hits (`during`, e.g.
+    `pick_place:chocolate_pudding`, `drawer:open`). A pack or drawer run counts as *recovered*
+    when it ran more pick or drawer blocks than a nominal run. Tree versions: v1 = the default job
+    tree; v2 = `job_tree(cell, hardened=True)`, which also checks that unordered items are not in
+    the tray and re-opens the drawer if a look before loading finds it shut. Run
+    `data/g1_studio/catalog/tasks_v1_v2` (72 runs, seeds 1000-1002), handled / runs:
+
+    | Case | Failure mode | v1 | v2 |
+    |---|---|---|---|
+    | F13 | none (pack) | 3/3 | 3/3 |
+    | F14 | item slips during the carry | 2/3 (1 escalated) | 2/3 (1 escalated) |
+    | F15 | item pushed 4 cm after the look | 2/3 (1 escalated) | 2/3 (1 escalated) |
+    | F16 | tray pushed 5 cm during the carry | 0/3 (3 escalated) | 0/3 (3 escalated) |
+    | F17 | an unordered item lies in the tray | **0/3 (3 false done)** | 0/3 (3 escalated) |
+    | F18 | second item slips during its carry | 3/3 | 3/3 |
+    | F19 | none (drawer) | 3/3 | 3/3 |
+    | F20 | drawer jams at 3 cm while opening | 0/3 (3 escalated) | 0/3 (3 escalated) |
+    | F21 | part slips during the carry | 3/3 | 3/3 |
+    | F22 | part pushed 4 cm after the look | 3/3 | 3/3 |
+    | F23 | drawer pushed shut before the load | 0/3 (3 escalated) | 0/3 (3 escalated) |
+    | F24 | drawer shut and stuck at 3 cm | 0/3 (3 escalated) | 0/3 (3 escalated) |
+
+    - v1 shipped the wrong kit in all three F17 runs (only ordered items were checked); v2 detects
+      it and asks a person, so no false "done" remains in the 72 runs.
+    - F14 / F15 / F16 escalations: the dropped or misplaced box ends tilted (on its side, or
+      leaning on the tray wall). The top pinch cannot grasp a tilted box, because the grasp assist
+      locks only at the box's top centre, so the retry fails and a person is asked. A side grasp
+      or a "push it flat" recovery is not built.
+    - F23 v2 does re-open the drawer, but the part was set down on the closed drawer's front. The
+      opening drawer pushes the part under its handle, and the re-grasp then closes on the handle
+      (the nearest grasp point) and pulls the drawer shut. A tree that first moves the part away
+      from the drawer front would be the next version (not built).
+    - F20 / F24: no tree can open a jammed drawer, so asking a person is the right reaction.
+  - Not yet: faults scheduled from the studio's map for task objects (the fault list accepts them),
+    starting at workstation 2, carrying an object between workstations.
 - **Same runtime as the evaluation:** the leaves reuse `tools/g1/bt.py`; the default trees from the
   quick builder are the deployment-matrix trees. Parity check: `deliver_code` with slip@30 on
   seed 1000 gives the same outcome as `tools.g1.bt` (SUCCESS, 56.2 s robot time, bowl 1.74 cm

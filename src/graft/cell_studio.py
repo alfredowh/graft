@@ -270,16 +270,33 @@ def catalog_with_evidence() -> dict:
 
 
 def failure_cases() -> dict:
-    """The failure-case catalog and the newest logged catalog run (results come only from logs)."""
-    newest = max(CATALOG_RUNS.glob("*/results.json"), key=lambda q: q.stat().st_mtime, default=None)
-    results = json.loads(newest.read_text(encoding="utf-8")) if newest else None
+    """The failure-case catalog and the logged catalog runs (results come only from logs): every
+    run's cells, a newer run overriding an older one per (case, tree)."""
+    runs = sorted(CATALOG_RUNS.glob("*/results.json"), key=lambda q: q.stat().st_mtime)
+    cells, trees, dirs = {}, {}, []
+    for q in runs:
+        r = json.loads(q.read_text(encoding="utf-8"))
+        known = {f"{c['id']}|{t}" for c in F.CASES for t in F.TREES}
+        new = {k: v for k, v in r["cells"].items() if k in known}
+        if not new:
+            continue
+        cells.update(new)
+        trees.update({t: lab for t, lab in r["trees"].items() if t in F.TREES})
+        dirs.append(str(q.parent))
+    cases = []
+    for c in F.CASES:
+        c = dict(c)
+        if "task" in c:
+            c["cell"] = F.task_cell(c["task"])
+        cases.append(c)
+    order = [t for t in F.TREES if t in trees]
     return {
-        "cases": F.CASES,
-        "trees": {k: {"label": t["label"], "spec": t["spec"]} for k, t in F.TREES.items()},
+        "cases": cases,
+        "trees": F.TREES,
         "verdicts": F.VERDICTS,
         "seeds": F.SEEDS,
-        "results": results and {"cells": results["cells"], "trees": results["trees"]},
-        "results_dir": str(newest.parent) if newest else None,
+        "results": {"cells": cells, "trees": {t: trees[t] for t in order}} if cells else None,
+        "results_dir": ", ".join(dirs) if dirs else None,
     }
 
 

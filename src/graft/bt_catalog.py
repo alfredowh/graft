@@ -30,6 +30,7 @@ DRAWER_PART = "cookies"
 ITEMS = [*PACK_ITEMS, DRAWER_PART]
 CONTAINERS = ["tray", "drawer"]
 TASK_IDS = ["bowl_to_plate", "pack_order", "load_drawer"]
+DRAWER_TRAVEL_M = 0.08  # task_specs.DRAWER["travel"]
 # base-frame boxes (x, y metres): the measured reach map and the bowl area of the training layouts
 REGIONS = {
     "reach_map": {"x": [0.29, 0.41], "y": [-0.30, -0.05]},
@@ -571,9 +572,22 @@ FAULTS = {
         "objects": [*OBJECTS, *ITEMS, "tray"],
         "params": ["x", "y"],
     },
+    "jam": {
+        "doc": "the drawer sticks: it cannot open further than max_open_m (worn rail, part caught)",
+        "objects": ["drawer"],
+        "params": ["max_open_m"],
+    },
+    "shut": {
+        "doc": "the drawer is pushed shut (a person or another machine closed it)",
+        "objects": ["drawer"],
+        "params": [],
+    },
 }
 FAULT_MAX_PUSH_M = 0.25
 FAULT_MAX_STEP = 400
+# a fault's steps count from the first block that runs on its object, or from the first block of
+# the tool named in `during` ("pick_place", or "pick_place:<object>", "drawer:<action>", "policy")
+FAULT_DURING = ["policy", "pick_place", "drawer"]
 
 
 def _in(box: dict, xy) -> bool:
@@ -675,6 +689,15 @@ def check_faults(faults: list[dict]) -> list[str]:
             xy = _xy([f.get("x"), f.get("y")])
             if xy is None or not _in(TABLE_AREA, xy):
                 errs.append(f"{where}: target must be on the table area")
+        if f["type"] == "jam":
+            m = f.get("max_open_m")
+            if not isinstance(m, (int, float)) or not 0.0 <= m <= DRAWER_TRAVEL_M:
+                errs.append(f"{where}: max_open_m must be 0-{DRAWER_TRAVEL_M}")
+        during = f.get("during")
+        if during is not None and (
+            not isinstance(during, str) or during.split(":")[0] not in FAULT_DURING
+        ):
+            errs.append(f"{where}: during must start with one of {FAULT_DURING}")
     if len(faults) > 6:
         errs.append("at most 6 faults")
     return errs
@@ -734,8 +757,11 @@ TEMPLATES = {
 }
 
 
-def task_block(ws: dict) -> dict:
-    """The default tree for one workstation's task (main skill with retries, then a person)."""
+def task_block(ws: dict, hardened: bool = False) -> dict:
+    """The default tree for one workstation's task (main skill with retries, then a person).
+
+    hardened (v2, from the failure catalog): the pack task also checks that no unordered item is
+    in the tray; the drawer task re-opens the drawer before loading if a look finds it shut."""
     task, sid = ws["task"], ws["id"]
     if task == "bowl_to_plate":
         rec_skill = {s["recovery"]: s["id"] for s in SKILLS if "recovery" in s}
@@ -774,6 +800,24 @@ def task_block(ws: dict) -> dict:
                     "children": [sk],
                 }
             )
+        if hardened:
+            order = ws.get("order") or ["butter", "chocolate_pudding"]
+            extra = [n for n in PACK_ITEMS if n not in order]
+            steps.append(
+                {
+                    "type": "sequence",
+                    "name": "nothing else in the tray",
+                    "children": [tool("task_look")]
+                    + [
+                        {
+                            "type": "inverter",
+                            "name": f"{n.replace('_', ' ')} not in the tray",
+                            "children": [tool("in_container", object=n, container="tray")],
+                        }
+                        for n in extra
+                    ],
+                }
+            )
         body = {"type": "sequence", "name": "pack the order", "children": steps}
     else:
         body = {
@@ -789,6 +833,32 @@ def task_block(ws: dict) -> dict:
                 for s in ("open_drawer", "load_part", "close_drawer")
             ],
         }
+        if hardened:  # load: make sure the drawer is (still) open first
+            load = body["children"][1]
+            load["children"] = [
+                {
+                    "type": "sequence",
+                    "name": "open, then load",
+                    "children": [
+                        {
+                            "type": "fallback",
+                            "name": "drawer still open?",
+                            "children": [
+                                {
+                                    "type": "sequence",
+                                    "name": "look: open",
+                                    "children": [
+                                        tool("task_look"),
+                                        tool("drawer_is", state="open"),
+                                    ],
+                                },
+                                skill_node("open_drawer", name="re-open the drawer"),
+                            ],
+                        },
+                        *load["children"],
+                    ],
+                }
+            ]
     esc = skill_node("escalate")
     esc["children"][0]["params"]["question"] = (
         f"The {task.replace('_', ' ')} task at {sid.replace('_', ' ')} is not done. Can you help?"
@@ -796,12 +866,12 @@ def task_block(ws: dict) -> dict:
     return {"type": "fallback", "name": f"{task.replace('_', ' ')} or ask", "children": [body, esc]}
 
 
-def job_tree(cell: list[dict]) -> dict:
+def job_tree(cell: list[dict], hardened: bool = False) -> dict:
     """One shift over the cell: walk to each workstation in order, do its task, walk to the dock."""
     kids = []
     for ws in cell:
         kids.append(tool("walk_to", target=ws["id"]))
-        kids.append(task_block(ws))
+        kids.append(task_block(ws, hardened))
     kids.append(skill_node("go_to_dock"))
     return {"type": "sequence", "name": "job", "children": kids}
 

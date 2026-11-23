@@ -32,17 +32,26 @@ def one(job: dict) -> dict:
         return {**base, "verdict": "error", "status": "ERROR", "error": f"{exc!r}"[:400]}
     log = json.loads((out / "bt_log.json").read_text(encoding="utf-8"))
     ev = log["events"]
-    ok_check = next(
-        (
-            i
-            for i, e in enumerate(ev)
-            if e["kind"] == "end" and "on_top_of" in e["node"] and e["ok"]
-        ),
-        len(ev),
-    )
-    starts = sum(
-        1 for e in ev[:ok_check] if e["kind"] == "start" and e["node"].startswith("policy(")
-    )
+    tree = F.TREES[job["tree"]]
+    if tree["task"] == "bowl_to_plate":
+        ok_check = next(
+            (
+                i
+                for i, e in enumerate(ev)
+                if e["kind"] == "end" and "on_top_of" in e["node"] and e["ok"]
+            ),
+            len(ev),
+        )
+        starts = sum(
+            1 for e in ev[:ok_check] if e["kind"] == "start" and e["node"].startswith("policy(")
+        )
+    else:  # pick / drawer blocks beyond the nominal count are retries or recoveries
+        acts = sum(
+            1
+            for e in ev
+            if e["kind"] == "start" and e["node"].startswith(("pick_place(", "drawer("))
+        )
+        starts = 1 + max(0, acts - tree["acts"])
     truth = res["truth_final"]
     applied = [
         {k: e.get(k) for k in ("type", "object", "step")} for e in ev if e["kind"] == "disturbance"
@@ -52,7 +61,8 @@ def one(job: dict) -> dict:
         "verdict": F.verdict(res["status"], bool(truth["success"]), starts),
         "status": res["status"],
         "truth_success": bool(truth["success"]),
-        "truth_xy_m": truth["bowl_to_plate_xy_m"],
+        "truth_xy_m": truth.get("bowl_to_plate_xy_m"),
+        "truth_stations": truth.get("stations"),
         "policy_runs": starts,
         "escalated": res["escalated"],
         "plate_moved_seen": any(e["kind"] == "plate_moved" for e in ev),
@@ -66,6 +76,8 @@ def summarise(rows: list[dict], trees: list[str]) -> dict:
     cells = {}
     for c in F.CASES:
         for t in trees:
+            if not F.applies(c, t):
+                continue
             rs = [r for r in rows if r["case"] == c["id"] and r["tree"] == t]
             if not rs:
                 continue
@@ -84,11 +96,13 @@ def markdown(cells: dict, trees: list[str]) -> str:
     head = "| Case | Failure mode | Origin | " + " | ".join(trees) + " |"
     lines = [head, "|" + "---|" * (3 + len(trees))]
     for c in F.CASES:
+        if not any(F.applies(c, t) for t in trees):
+            continue
         vals = []
         for t in trees:
             x = cells.get(f"{c['id']}|{t}")
             if x is None:
-                vals.append("-")
+                vals.append("n/a" if not F.applies(c, t) else "-")
                 continue
             parts = ", ".join(f"{n} {k.replace('_', ' ')}" for k, n in x["counts"].items())
             vals.append(f"{x['handled']}/{x['runs']} ({parts})")
@@ -126,7 +140,7 @@ def main() -> None:
         for t in args.trees
         for cid in args.cases
         for s in F.seeds_for(F.CASE_BY_ID[cid])
-        if (cid, t, s) not in done
+        if F.applies(F.CASE_BY_ID[cid], t) and (cid, t, s) not in done
     ]
     t0 = time.time()
     print(f"{len(jobs)} runs to do, {len(done)} logged already", flush=True)

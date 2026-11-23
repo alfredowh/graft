@@ -155,6 +155,8 @@ def apply_fault(ctx: SpecCtx, f: dict, t: int | None) -> bool:
     """Apply one fault now; False if it cannot apply yet (a slip needs the bowl in the hand)."""
     st = ctx.station
     obj = f.get("object", "bowl")
+    if f["type"] in ("jam", "shut"):
+        return drawer_fault(ctx, f, t)
     if obj not in ctx.obj_origin:
         return False  # the object is not in this cell
     if f["type"] == "slip" or (f["type"] in ("push", "move") and st.held == obj):
@@ -177,6 +179,34 @@ def apply_fault(ctx: SpecCtx, f: dict, t: int | None) -> bool:
         extra["dxy"] = [f["dx"], f["dy"]]
     kind = "bump" if f["type"] == "push" and obj == "bowl" and not f.get("live") else f["type"]
     ctx.log("disturbance", type=kind, object=obj, step=t, live=bool(f.get("live")), **extra)
+    return True
+
+
+def drawer_fault(ctx: SpecCtx, f: dict, t: int | None) -> bool:
+    """jam: the slide's opening limit drops to max_open_m (a drawer open further is pushed back to
+    it); shut: the drawer is closed now. False if there is no drawer in this cell."""
+    st = ctx.station
+    m, d = st.model, st.data
+    try:
+        j = m.joint("drawer_slide").id
+    except KeyError:
+        return False
+    adr = m.jnt_qposadr[j]
+    if f["type"] == "jam":
+        lim = float(f["max_open_m"])
+        m.jnt_range[j, 0] = -lim
+        d.qpos[adr] = max(float(d.qpos[adr]), -lim)
+        extra = {"max_open_m": lim}
+    else:
+        if st.held == "drawer":
+            st.release()
+        d.qpos[adr] = 0.0
+        extra = {}
+    d.qvel[m.jnt_dofadr[j]] = 0.0
+    mujoco.mj_forward(m, d)
+    ctx.log(
+        "disturbance", type=f["type"], object="drawer", step=t, live=bool(f.get("live")), **extra
+    )
     return True
 
 
@@ -354,7 +384,7 @@ class PolicyLeaf(B.RunPolicy):
             )
             self.result = False
             return
-        claim_faults(ctx, self.spec_id, K.TASK_OBJECTS["bowl_to_plate"])
+        claim_faults(ctx, self.spec_id, K.TASK_OBJECTS["bowl_to_plate"], ("policy", ""))
         if self.policy != "code":
             path = ctx.vla_path if self.policy == "vla" else ctx.vla_recovery_path
             if path not in ctx.vlas:
@@ -380,10 +410,14 @@ class PolicyLeaf(B.RunPolicy):
         self.result = not getattr(self, "perception_failed", False)
 
 
-def claim_faults(ctx: SpecCtx, node_id, objects: list[str]) -> None:
-    """Scheduled faults on these objects count their steps from this block (the first that runs)."""
+def claim_faults(ctx: SpecCtx, node_id, objects: list[str], during: tuple[str, str]) -> None:
+    """Scheduled faults on these objects count their steps from this block: the first block that
+    runs, or the first matching the fault's `during` ("tool" or "tool:<first parameter>")."""
     for f in ctx.faults:
-        if f.get("node") is None and f.get("object", "bowl") in objects:
+        if f.get("node") is not None or f.get("object", "bowl") not in objects:
+            continue
+        want = f.get("during")
+        if want is None or want in (during[0], f"{during[0]}:{during[1]}"):
             f["node"] = node_id
 
 
@@ -440,7 +474,8 @@ class TaskActLeaf(Leaf):
 
     def execute(self, actions):
         ctx, st = self.ctx, self.ctx.station
-        claim_faults(ctx, self.spec_id, K.TASK_OBJECTS[self.task])
+        arg = self.p.get("object") or self.p.get("action") or ""
+        claim_faults(ctx, self.spec_id, K.TASK_OBJECTS[self.task], (self.node["tool"], arg))
         for t, a in enumerate(actions):
             for f in ctx.faults:
                 if f.get("done") or f.get("node") != self.spec_id:

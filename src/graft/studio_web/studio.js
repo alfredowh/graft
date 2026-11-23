@@ -432,6 +432,12 @@ const FAULT_PRESETS = [
   { label: "push plate 6 cm forward (step 40)", f: { type: "push", object: "plate", at: 40, dx: 0.06, dy: 0 } },
   { label: "move bowl somewhere else (step 6)", f: { type: "move", object: "bowl", at: 6, x: 0.36, y: -0.1 } },
   { label: "move plate (mid-carry, step 45)", f: { type: "move", object: "plate", at: 45, x: 0.4, y: -0.12 } },
+  { label: "pack: butter slips during its carry", f: { type: "slip", object: "butter", at: 28, during: "pick_place:butter" } },
+  { label: "pack: tray pushed 5 cm during the carry", f: { type: "push", object: "tray", at: 28, dx: 0.05, dy: 0, during: "pick_place:butter" } },
+  { label: "pack: cream cheese put into the tray", f: { type: "move", object: "cream_cheese", at: 0, x: 0.382, y: -0.07, during: "pick_place:butter" } },
+  { label: "drawer: jams at 3 cm while opening", f: { type: "jam", object: "drawer", at: 0, max_open_m: 0.03, during: "drawer:open" } },
+  { label: "drawer: pushed shut before the load", f: { type: "shut", object: "drawer", at: 0, during: "pick_place:cookies" } },
+  { label: "drawer: part slips during the carry", f: { type: "slip", object: "cookies", at: 28, during: "pick_place:cookies" } },
 ];
 const round3 = (v) => Math.round(v * 1000) / 1000;
 function clampTable(xy) {
@@ -472,6 +478,8 @@ function faultRow(f, i) {
   let extra = "";
   if (f.type === "push") extra = num("dx", (100 * f.dx).toFixed(1), 0.5, "dx cm") + num("dy", (100 * f.dy).toFixed(1), 0.5, "dy cm");
   if (f.type === "move") extra = num("x", (100 * f.x).toFixed(1), 0.5, "x cm") + num("y", (100 * f.y).toFixed(1), 0.5, "y cm") + `<span class="hint">or drag F${i + 1} on the map</span>`;
+  if (f.type === "jam") extra = num("max_open_m", (100 * f.max_open_m).toFixed(1), 0.5, "max open cm");
+  if (f.during) extra += `<span class="hint">during ${esc(f.during.replace("_", " "))}</span>`;
   return `<li data-i="${i}" title="${esc(spec.doc)}"><span class="fnum">F${i + 1}</span><b>${f.type}</b> ${objSel}
     ${num("at", f.at, 1, "at step")}${extra}<button class="ghost small" data-del="1" title="remove">×</button></li>`;
 }
@@ -1134,29 +1142,35 @@ async function loadFailureCases() {
 function renderFailureCases() {
   const fc = S.fc, el = $("#fcases");
   if (!fc) { el.innerHTML = '<p class="hint">catalog unavailable</p>'; return; }
-  const trees = fc.results ? Object.keys(fc.results.trees) : Object.keys(fc.trees);
-  const head = `<tr><th>case · failure mode</th>${trees.map((t) => `<th title="${esc(fc.trees[t]?.label)}">${esc(t.replace("smolvla", "VLA").split("_")[0])}<br>${esc(t.split("_")[1] || "")}</th>`).join("")}</tr>`;
+  // columns are tree versions; each row uses its own task's tree (bowl: code / SmolVLA trees)
+  const COLS = [["v1", (t) => t.endsWith("_v1") && !t.startsWith("smolvla")], ["v2", (t) => t.endsWith("_v2") && !t.startsWith("smolvla")], ["VLA v2", (t) => t.startsWith("smolvla")]];
+  const treeFor = (c, test) => Object.keys(fc.trees).find((t) => test(t) && (fc.trees[t].task || "bowl_to_plate") === (c.task || "bowl_to_plate"));
+  const head = `<tr><th>case · failure mode</th>${COLS.map(([lab]) => `<th>${esc(lab)}</th>`).join("")}</tr>`;
   const rows = fc.cases.map((c) => {
-    const cells = trees.map((t) => {
+    const cells = COLS.map(([, test]) => {
+      const t = treeFor(c, test);
+      if (!t) return `<td class="na"></td>`;
       const x = fc.results?.cells[`${c.id}|${t}`];
-      if (!x) return `<td><button class="fcell none" data-case="${c.id}" data-tree="${t}" title="not run: load case + tree">–</button></td>`;
-      const tip = Object.entries(x.counts).map(([k, n]) => `${n} ${fc.verdicts[k]}`).join("\n");
+      if (!x) return `<td><button class="fcell none" data-case="${c.id}" data-tree="${t}" title="${esc(fc.trees[t].label)}: not run (load case + tree)">–</button></td>`;
+      const tip = fc.trees[t].label + "\n" + Object.entries(x.counts).map(([k, n]) => `${n} ${fc.verdicts[k]}`).join("\n");
       return `<td><button class="fcell ${VERDICT_CLASS[x.worst]}" data-case="${c.id}" data-tree="${t}" title="${esc(tip)}">${x.handled}/${x.runs}${x.counts.false_done ? " ✕" : ""}</button></td>`;
     }).join("");
     const tip = `cause: ${c.cause}\neffect: ${c.effect}\ndetect: ${c.detect}\nreact: ${c.react}\norigin: ${c.origin}`;
-    return `<tr><td title="${esc(tip)}"><button class="ghost small fid" data-case="${c.id}" title="load this case (keep the current tree)">${c.id}</button> ${esc(c.mode)}</td>${cells}</tr>`;
+    const tag = c.task ? `<span class="tag">${esc(TASK_LABEL[c.task] || c.task)}</span> ` : "";
+    return `<tr><td title="${esc(tip)}"><button class="ghost small fid" data-case="${c.id}" title="load this case (keep the current tree)">${c.id}</button> ${tag}${esc(c.mode)}</td>${cells}</tr>`;
   }).join("");
-  const src = fc.results_dir ? `logged run: <code>${esc(fc.results_dir)}</code>` : "no logged catalog run yet";
+  const src = fc.results_dir ? `logged runs: <code>${esc(fc.results_dir)}</code>` : "no logged catalog run yet";
   el.innerHTML = `<table class="fcases">${head}${rows}</table>
-    <p class="hint">${src}. ✕ = tree said done, simulator says not done. Green: handled; amber: a person was asked; red: undetected.</p>`;
+    <p class="hint">${src}. ✕ = tree said done, simulator says not done. Green: handled; amber: a person was asked; red: undetected. Hover a cell for the tree.</p>`;
   el.querySelectorAll("button[data-case]").forEach((b) => b.onclick = () => loadCase(b.dataset.case, b.dataset.tree));
 }
 function loadCase(id, tree) {
   if (S.running) return banner("Stop the run before loading a case.");
   const c = S.fc.cases.find((x) => x.id === id);
+  if (!tree && c.task) tree = Object.keys(S.fc.trees).find((t) => S.fc.trees[t].task === c.task && t.endsWith("_v2"));
   $("#seed").value = S.fc.seeds[0];
   $("#start").value = "workstation";
-  S.cell = [{ id: "workstation", task: "bowl_to_plate" }];
+  S.cell = c.cell ? JSON.parse(JSON.stringify(c.cell)) : [{ id: "workstation", task: "bowl_to_plate" }];
   renderCell();
   S.faults = c.faults.map((f) => ({ ...f }));
   S.scene = c.scene ? JSON.parse(JSON.stringify(c.scene)) : null;

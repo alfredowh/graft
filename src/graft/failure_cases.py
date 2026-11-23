@@ -153,6 +153,215 @@ CASES: list[dict] = [
         "faults": [],
     },
 ]
+
+# ---- pack an order and load a drawer (tools/g1/tasks.py). A pick-and-place block approaches for
+# steps 0-15, grips 16-19, lifts 20-25, carries 26-35, lowers 36-41 and lets go at 42; `during`
+# points a fault at one block (the second item's pick, the drawer opening).
+PACK = "pack_order"
+DRAWER = "load_drawer"
+ORDER = ["butter", "chocolate_pudding"]
+
+
+def _case(cid, task, mode, cause, effect, detect, react, origin, faults):
+    return {
+        "id": cid,
+        "task": task,
+        "mode": mode,
+        "cause": cause,
+        "effect": effect,
+        "detect": detect,
+        "react": react,
+        "origin": origin,
+        "faults": faults,
+    }
+
+
+CASES += [
+    _case(
+        "F13",
+        PACK,
+        "none (nominal): pack butter + pudding",
+        "no fault",
+        "-",
+        "-",
+        "-",
+        "baseline",
+        [],
+    ),
+    _case(
+        "F14",
+        PACK,
+        "item slips out of the hand during the carry",
+        "slip butter at step 28 of its pick",
+        "butter dropped beside the tray",
+        "look + is inside (tray)",
+        "retry the item (look, pick again)",
+        "designed",
+        [{"type": "slip", "object": "butter", "at": 28, "during": "pick_place:butter"}],
+    ),
+    _case(
+        "F15",
+        PACK,
+        "item shifted after the look, before the grasp",
+        "push butter 4 cm (+y) at step 3",
+        "the hand closes beside the item",
+        "look + is inside",
+        "retry the item",
+        "designed (stale look)",
+        [
+            {
+                "type": "push",
+                "object": "butter",
+                "at": 3,
+                "dx": 0.0,
+                "dy": 0.04,
+                "during": "pick_place:butter",
+            }
+        ],
+    ),
+    _case(
+        "F16",
+        PACK,
+        "tray moved during the carry",
+        "push tray 5 cm (+x) at step 28",
+        "item set down on the tray wall or beside it",
+        "look + is inside",
+        "retry the item to the new tray pose",
+        "designed (stale look)",
+        [
+            {
+                "type": "push",
+                "object": "tray",
+                "at": 28,
+                "dx": 0.05,
+                "dy": 0.0,
+                "during": "pick_place:butter",
+            }
+        ],
+    ),
+    _case(
+        "F17",
+        PACK,
+        "an item that is not in the order lies in the tray",
+        "cream cheese put into the tray (slot 2) at step 0",
+        "the order ships with an extra item",
+        "a check that unordered items are not in the tray",
+        "hold and ask a person (PackML Held)",
+        "designed (kitting: wrong part in the kit)",
+        [
+            {
+                "type": "move",
+                "object": "cream_cheese",
+                "at": 0,
+                "x": 0.382,
+                "y": -0.07,
+                "during": "pick_place:butter",
+            }
+        ],
+    ),
+    _case(
+        "F18",
+        PACK,
+        "second item slips during its carry",
+        "slip pudding at step 28 of its pick",
+        "pudding dropped, butter already packed",
+        "look + is inside",
+        "retry the item",
+        "designed",
+        [
+            {
+                "type": "slip",
+                "object": "chocolate_pudding",
+                "at": 28,
+                "during": "pick_place:chocolate_pudding",
+            }
+        ],
+    ),
+    _case(
+        "F19",
+        DRAWER,
+        "none (nominal): open, load, close",
+        "no fault",
+        "-",
+        "-",
+        "-",
+        "baseline",
+        [],
+    ),
+    _case(
+        "F20",
+        DRAWER,
+        "drawer jams at 3 cm open",
+        "jam (max 3 cm) at step 0 of the opening",
+        "the part does not fit in",
+        "look + drawer is open (6 cm)",
+        "retry, then hold and ask a person",
+        "designed (machine tending: door does not open)",
+        [{"type": "jam", "object": "drawer", "at": 0, "max_open_m": 0.03, "during": "drawer:open"}],
+    ),
+    _case(
+        "F21",
+        DRAWER,
+        "part slips out of the hand during the carry",
+        "slip cookies at step 28 of its pick",
+        "part dropped on the cabinet or the table",
+        "look + is inside (drawer)",
+        "retry the load",
+        "designed",
+        [{"type": "slip", "object": "cookies", "at": 28, "during": "pick_place:cookies"}],
+    ),
+    _case(
+        "F22",
+        DRAWER,
+        "part shifted after the look, before the grasp",
+        "push cookies 4 cm (+y) at step 3",
+        "the hand closes beside the part",
+        "look + is inside",
+        "retry the load",
+        "designed (stale look)",
+        [
+            {
+                "type": "push",
+                "object": "cookies",
+                "at": 3,
+                "dx": 0.0,
+                "dy": 0.04,
+                "during": "pick_place:cookies",
+            }
+        ],
+    ),
+    _case(
+        "F23",
+        DRAWER,
+        "drawer pushed shut after it was opened",
+        "shut at step 0 of the load",
+        "part set down on the closed drawer",
+        "look + is inside; drawer is open before loading",
+        "re-open the drawer, then load again",
+        "designed (another machine closed the door)",
+        [{"type": "shut", "object": "drawer", "at": 0, "during": "pick_place:cookies"}],
+    ),
+    _case(
+        "F24",
+        DRAWER,
+        "drawer shut and stuck before the load",
+        "jam (max 3 cm) and shut at step 0 of the load",
+        "the part cannot go in at all",
+        "look + drawer is open before loading",
+        "retry, then hold and ask a person",
+        "designed (combination)",
+        [
+            {"type": "shut", "object": "drawer", "at": 0, "during": "pick_place:cookies"},
+            {
+                "type": "jam",
+                "object": "drawer",
+                "at": 1,
+                "max_open_m": 0.03,
+                "during": "pick_place:cookies",
+            },
+        ],
+    ),
+]
 CASE_BY_ID = {c["id"]: c for c in CASES}
 
 
@@ -164,24 +373,79 @@ def _with_look(spec: dict, plate_memory: str) -> dict:
     return spec
 
 
-# tree versions: v1 is the tree before the plate-memory fix, v2 the current one
+def task_cell(task: str) -> list[dict]:
+    """The one-workstation cell of a task's cases (robot at workstation 1)."""
+    ws = {"id": "workstation", "task": task}
+    if task == PACK:
+        ws["order"] = list(ORDER)
+    return [ws]
+
+
+def _job(task: str, hardened: bool) -> dict:
+    return C.job_tree(task_cell(task), hardened=hardened)
+
+
+# tree versions per task. Bowl: v1 is the tree before the plate-memory fix, v2 the current one.
+# Pack / drawer: v1 is the default job tree, v2 adds the checks the catalog asked for.
+# `acts` = pick / drawer blocks a nominal run starts (more means a retry or a recovery ran).
 TREES: dict[str, dict] = {
     "code_v1": {
         "label": "code + twin + reset (v1: look trusts the plate memory)",
         "spec": _with_look(C.TEMPLATES["deliver_code"]["spec"], "always"),
         "vla": False,
+        "task": "bowl_to_plate",
     },
     "code_v2": {
         "label": "code + twin + reset (v2: plate footprint test)",
         "spec": _with_look(C.TEMPLATES["deliver_code"]["spec"], "footprint"),
         "vla": False,
+        "task": "bowl_to_plate",
     },
     "smolvla_v2": {
         "label": "SmolVLA + twin recovery (v2)",
         "spec": _with_look(C.TEMPLATES["deliver_smolvla"]["spec"], "footprint"),
         "vla": True,
+        "task": "bowl_to_plate",
+    },
+    "pack_v1": {
+        "label": "pack job (v1: each ordered item checked, 2 tries)",
+        "spec": _job(PACK, False),
+        "vla": False,
+        "task": PACK,
+        "acts": len(ORDER),
+    },
+    "pack_v2": {
+        "label": "pack job (v2: + unordered items not in the tray)",
+        "spec": _job(PACK, True),
+        "vla": False,
+        "task": PACK,
+        "acts": len(ORDER),
+    },
+    "drawer_v1": {
+        "label": "drawer job (v1: open, load, close, 2 tries each)",
+        "spec": _job(DRAWER, False),
+        "vla": False,
+        "task": DRAWER,
+        "acts": 3,
+    },
+    "drawer_v2": {
+        "label": "drawer job (v2: re-open if shut before loading)",
+        "spec": _job(DRAWER, True),
+        "vla": False,
+        "task": DRAWER,
+        "acts": 3,
     },
 }
+
+
+def case_task(case: dict) -> str:
+    return case.get("task", "bowl_to_plate")
+
+
+def applies(case: dict, tree: str) -> bool:
+    """A tree is only run on the cases of its own task."""
+    return TREES[tree]["task"] == case_task(case)
+
 
 # verdicts, worst first (an undetected failure is worse than an escalation: FMEA detection)
 VERDICTS = {
@@ -197,7 +461,7 @@ VERDICTS = {
 def env_for(case: dict, seed: int) -> dict:
     """The studio env for one case on one layout seed (no video, robot starts at the workstation:
     the walk is not under test)."""
-    return {
+    env = {
         "seed": seed,
         "start": "workstation",
         "scene": copy.deepcopy(case.get("scene")),
@@ -206,6 +470,9 @@ def env_for(case: dict, seed: int) -> dict:
         "render": False,
         "record": False,
     }
+    if "task" in case:
+        env["cell"] = task_cell(case["task"])
+    return env
 
 
 def seeds_for(case: dict) -> list[int]:
@@ -227,4 +494,6 @@ def check_cases() -> list[str]:
     for c in CASES:
         scene_errs, _ = C.check_scene(c.get("scene"))
         errs += [f"{c['id']}: {e}" for e in scene_errs + C.check_faults(c["faults"])]
+        if not any(applies(c, t) for t in TREES):
+            errs.append(f"{c['id']}: no tree for task {case_task(c)}")
     return errs
