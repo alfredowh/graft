@@ -370,8 +370,11 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
   `20261125-002723_bowl_cell_twin_v4_F26_s1000`): SUCCESS, a palm-down pinch on the box. Its
   carry still tilts. The program drops the box at (0.44, -0.32), where a level hand is 38-42°
   out of reach at carry height and 4 cm short at drop height; (0.38, -0.28) is in reach within
-  2°. The `REACH` box in the API doc was measured for fingers down and overstates the reach of a
-  level hand.
+  2°. The `REACH` box in the API doc was measured for fingers down and overstated the reach of a
+  level hand. It is now x 0.24-0.36, y -0.26 to -0.02: the area where an IK map (seed 1000)
+  holds the top pinch within 5° both 3.5 cm and 14 cm above the table. The doc says the bowl,
+  the plate and objects on them may be grasped where they stand, and that removed objects go
+  inside REACH. The map was solved from one arm seed, so the box is conservative.
 - **Escalation can write a recovery:** `ask_human` has three modes (env `escalation`; studio
   card 2): `ask`; `generate`, where Claude writes a recovery without a person; and
   `ask_or_generate`, where the dialog has "Generate a recovery" and generation also starts

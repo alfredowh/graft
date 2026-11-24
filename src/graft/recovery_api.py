@@ -24,7 +24,10 @@ from tools.g1 import sim as S
 MAX_STEPS = 600  # 60 s of robot time per program
 IDLE_S = 20.0  # wall-clock seconds a program may compute without calling the API
 CLEAR_TCP = np.array([0.16, -0.36, 0.10])  # bt.CLEAR_TCP: arm out of the head camera's view
-REACH = {"x": [0.24, 0.46], "y": [-0.34, 0.0], "z_min_above_table": 0.004}
+# where the default level top pinch holds its orientation (within 5 deg) both 3.5 cm and 14 cm
+# above the table (IK map, seed 1000, 2026-11-25); the old box (x to 0.46, y to -0.34) was measured
+# for fingers down and sent a carried box to (0.44, -0.32), 38-42 deg out of reach for a level hand
+REACH = {"x": [0.24, 0.36], "y": [-0.26, -0.02], "z_min_above_table": 0.004}
 
 API_DOC = """\
 Robot API (all positions in metres, robot base frame: x forward, y left, z up):
@@ -61,8 +64,11 @@ tcp() -> [x, y, z]   current pinch point.
 holding() -> None | "bowl" | "plate" | "object"
 note(text)      write a line to the run log.
 Constants: TABLE_Z (table top height), BOWL_RIM_R = 0.047 (rim radius), BOWL_RIM_DZ = 0.038 (rim
-height above the bowl's base centre, along its axis), CLEAR_TCP, REACH (reachable pinch-point box:
-x 0.24-0.46, y -0.34-0.0; keep the pinch point at least 4 mm above the table).
+height above the bowl's base centre, along its axis), CLEAR_TCP, REACH (box where the default
+level top pinch is in reach from 3.5 cm to 14 cm above the table: x 0.24-0.36, y -0.26 to -0.02;
+outside it the hand tilts and a carried object tilts with it. The bowl, the plate and objects on
+them can be grasped where they stand; carry and set down removed objects inside REACH. Keep the
+pinch point at least 4 mm above the table).
 
 Grasp features (a grasp assist locks the object to the hand when the closed pinch is near one):
 - bowl: any point of its rim circle (radius 0.047 around the axis, 0.038 from the base along the
