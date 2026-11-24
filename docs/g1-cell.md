@@ -341,15 +341,37 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
   hand to `CLEAR_TCP`. Fingers-down is out of reach there and above the boxes, so the IK tilted
   the hand 3-35° and back on every pick, and the box tilted with the wrist during the carry.
   Now:
-  - The pack station holds one orientation from approach to retreat: fingers 20° from straight
-    down (`PACK_TILT_DEG`). It is in reach at every pick and place point (worst 11°).
+  - The pack station holds one orientation from approach to retreat. Since 2026-11-25 it is
+    the palm-down top pinch (`top_pinch_rot`): grip D's hand shape with the closing axis level
+    and pointing forward, across the boxes' long sides. The earlier fingers-20°-from-down pose
+    bent the wrist up and forward over the boxes. The IK reaches the top pinch within 1° at the
+    rest pose, both boxes, the lifts and both tray slots (seed 1000); closing axes 15-30° further
+    left are out of reach at the rest pose.
   - The hand rests low in front of the boxes (`PACK_REST_TCP`, also the look pose). From there
     the head camera still sees 97 % of the task points.
   - Tray moves are shorter (lift 7 cm, which clears the 3.5 cm wall); the drawer keeps the
     higher moves.
   - The pinch closes 5 mm below the box top, across the long sides (`PACK_GRIP_DZ`).
-  Job run with grip D, bowl then pack, seed 1000: the fingers stay 16-31° from down against the
-  constant 20° command. The worst carry tilt fell from 30° to 13°. Both items end in the tray.
+  Job run with grip D, bowl then pack, seed 1000: the fingers stayed 16-31° from down against the
+  constant 20° command, and the worst carry tilt fell from 30° to 13°. With the top pinch
+  (run `20261125-002722_cli_job_bowl_pack_toppinch`): SUCCESS in 93 s, both items in the tray.
+
+  **Recovery API default orientation (2026-11-25).** `move(xyz)` without `tilt` or `R` used
+  fingers straight down (palm forward), which the arm reaches only with a strongly bent wrist,
+  so generated programs picked boxes palm-up and twisted. Now:
+  - The default is the same palm-down top pinch.
+  - Within 3 cm of an object from the last `look()`, the closing axis turns across that
+    object's long sides, clamped to the reachable -45..10°.
+  - While holding, the hand keeps its commanded orientation, and `hold` / `close_hand` hold the
+    commanded orientation rather than the measured one.
+  - A non-zero `tilt` keeps the old meaning (fingers down, then tilted), so saved programs that
+    tilt still run as written.
+  F26 rerun with the saved recovery `gen_0438c3b4` (tree v4, no new Claude call,
+  `20261125-002723_bowl_cell_twin_v4_F26_s1000`): SUCCESS, a palm-down pinch on the box. Its
+  carry still tilts. The program drops the box at (0.44, -0.32), where a level hand is 38-42°
+  out of reach at carry height and 4 cm short at drop height; (0.38, -0.28) is in reach within
+  2°. The `REACH` box in the API doc was measured for fingers down and overstates the reach of a
+  level hand.
 - **Escalation can write a recovery:** `ask_human` has three modes (env `escalation`; studio
   card 2): `ask`; `generate`, where Claude writes a recovery without a person; and
   `ask_or_generate`, where the dialog has "Generate a recovery" and generation also starts

@@ -36,10 +36,15 @@ look() -> dict
     "others" [list of unknown objects: {id, xy, top_z, size_m [long, short, height], yaw}],
     "holding" (None, "bowl", "plate" or "object"), "tcp" [x, y, z].
 move(xyz, tilt=(0.0, 0.0, 0.0), steps=12)
-    Straight-line move of the pinch point (between thumb and fingers) to xyz. The hand's
-    orientation is fingers pointing down, then rotated by tilt = (roll about base x, pitch about
-    base y, yaw about base z) in radians; it is interpolated over the move. 10 steps = 1 s.
-    Large tilts may not be reachable: the arm then lags its target (check tcp()).
+    Straight-line move of the pinch point (between thumb and fingers) to xyz; the orientation is
+    interpolated over the move. 10 steps = 1 s. Default orientation (no tilt, no R): a clean top
+    pinch, palm down, thumb toward the robot, closing axis (thumb to fingers) level and pointing
+    forward; when xyz is within 3 cm of an object from the last look(), the closing axis turns
+    across that object's long sides (as far as the wrist reaches); while the hand holds something
+    it keeps its orientation, so a carried object stays level. With a non-zero tilt = (roll about
+    base x, pitch about base y, yaw about base z, radians) the hand instead points its fingers
+    straight down (palm forward), then rotated by tilt. Large tilts may not be reachable: the arm
+    then lags its target (check tcp()).
 grip_pose(bowl_origin, at=None) -> {"xyz", "R"}
     The cell's best bowl grasp for an upright bowl whose base centre is bowl_origin: pinch
     target and wrist rotation (a top pinch across the wall at the rim point facing the right
@@ -108,6 +113,22 @@ class Abort(Exception):
 def _tilt_rot(base: np.ndarray, tilt) -> np.ndarray:
     roll, pitch, yaw = (float(v) for v in tilt)
     return Rotation.from_euler("xyz", [roll, pitch, yaw]).as_matrix() @ base
+
+
+SNAP_M = 0.03  # a default-orientation move this close (xy) to a looked-at object aligns to it
+
+
+def default_rot(station: S.Station, target: np.ndarray, held_R, others: list[dict]) -> np.ndarray:
+    """The hand orientation of a move without tilt or R: keep held_R while holding, else the
+    palm-down top pinch, its closing axis across the long sides of an object near the target."""
+    if held_R is not None:
+        return held_R
+    near = [o for o in others if math.dist(o["xy"], target[:2]) < SNAP_M and "yaw" in o]
+    if not near:
+        return S.top_pinch_rot(station)
+    across = math.degrees(float(near[0]["yaw"])) + 90.0  # short axis: either sign works
+    across = (across + 90.0) % 180.0 - 90.0  # the one pointing forward, in [-90, 90)
+    return S.top_pinch_rot(station, across)
 
 
 class ProgramRun:
@@ -184,10 +205,13 @@ def drive(run: ProgramRun, station: S.Station, perceive, on_step=None, max_steps
     perceive(station) -> dict (the look() result). on_step(info) is called after each step."""
     steps = 0
     closure = 0.0
+    cmd_R = station.tcp_pose()[1]  # last commanded orientation (kept while holding)
+    others: list[dict] = []  # objects of the last look()
     run.start()
 
     def step(p, R, c):
-        nonlocal steps
+        nonlocal steps, cmd_R
+        cmd_R = R
         info = station.step(np.concatenate([p, S.rot6d(R), [c]]))
         steps += 1
         run.steps = steps
@@ -205,7 +229,12 @@ def drive(run: ProgramRun, station: S.Station, perceive, on_step=None, max_steps
         if kind == "move":
             xyz, tilt, n, Rx = args
             target = np.array(xyz)
-            Rt = np.array(Rx) if Rx is not None else _tilt_rot(station.grasp_rot, tilt)
+            if Rx is not None:
+                Rt = np.array(Rx)
+            elif any(abs(v) > 1e-9 for v in tilt):
+                Rt = _tilt_rot(station.grasp_rot, tilt)
+            else:
+                Rt = default_rot(station, target, cmd_R if station.held else None, others)
             u_, _, vt = np.linalg.svd(Rt)  # nearest rotation (rounded input)
             Rt = u_ @ vt
             for p, R in station.turn_first(Rt, target):  # a large turn: joint space, no spin
@@ -229,7 +258,7 @@ def drive(run: ProgramRun, station: S.Station, perceive, on_step=None, max_steps
             else:
                 (n,) = args
             for _ in range(max(1, min(n, 40))):
-                step(p0, R0, closure)
+                step(p0, cmd_R, closure)  # hold the commanded orientation (no drift)
                 yield
             run.reply(None)
         elif kind == "look":
@@ -242,7 +271,9 @@ def drive(run: ProgramRun, station: S.Station, perceive, on_step=None, max_steps
                     u = k / 10
                     step(p0 + (CLEAR_TCP - p0) * u * u * (3 - 2 * u), station.rest_rot, closure)
                     yield
-            run.reply(perceive(station))
+            seen = perceive(station)
+            others = [o for o in seen.get("others", []) if o.get("xy") is not None]
+            run.reply(seen)
         elif kind == "tcp":
             run.reply([round(float(v), 4) for v in station.tcp_pose()[0]])
         elif kind == "holding":

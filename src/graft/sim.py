@@ -417,20 +417,40 @@ def wall_normal_grip(st: Station, bowl: np.ndarray) -> tuple[np.ndarray, np.ndar
     pad = np.array(
         [bowl[0] + BOWL_RIM_R * u[0], bowl[1] + BOWL_RIM_R * u[1], bowl[2] + GRIP_D["dz"]]
     )
-    inward = np.r_[-u, 0.0]
-    tangent = np.cross([0.0, 0.0, 1.0], inward)
-    T = _axis_rot(tangent, GRIP_D["tilt_deg"])
-    world = _frame(T @ inward, T @ tangent)
-    wrist = _frame(np.asarray(geo["n"]), np.array([0.0, 0.0, 1.0]))
-    R = world @ wrist.T
+    R = pinch_rot(st, np.r_[-u, 0.0], GRIP_D["tilt_deg"])
     return pad + R @ (PINCH_IN_WRIST - geo["mid"]), R
 
 
-# pack station: one wrist orientation from approach to retreat (fingers 20 deg from straight down,
-# tilted back about the wrist's lateral axis: fingers-down itself is out of reach above the boxes,
-# so a fingers-down command made the IK tilt the hand 5-35 deg and back on every pick); the hand
-# rests low in front of the boxes, where the head camera still sees 97 % of the task points
-PACK_TILT_DEG = 20.0
+def pinch_rot(st: Station, close_dir: np.ndarray, tilt_deg: float = 0.0) -> np.ndarray:
+    """Wrist rotation of a palm-down top pinch (grip D's hand shape): the closing axis (thumb to
+    finger pads) along the horizontal direction close_dir, tilted by tilt_deg about the
+    horizontal axis across it (grip D: -20, normal to the bowl's flared wall)."""
+    if not hasattr(st, "_grip_geo"):
+        st._grip_geo = pinch_geometry(st, GRIP_D["closure_ref"])
+    inward = np.array([close_dir[0], close_dir[1], 0.0])
+    inward /= np.linalg.norm(inward)
+    tangent = np.cross([0.0, 0.0, 1.0], inward)
+    T = _axis_rot(tangent, tilt_deg)
+    world = _frame(T @ inward, T @ tangent)
+    wrist = _frame(np.asarray(st._grip_geo["n"]), np.array([0.0, 0.0, 1.0]))
+    return world @ wrist.T
+
+
+# top pinch for boxes and generic moves: closing axis straight forward (base +x), level. Measured
+# on the pack path (rest, both boxes, lifts, both tray slots, seed 1000): within 1 deg of the
+# command everywhere; closing axes 15-30 deg further left are out of reach at the rest pose
+TOP_PINCH_DIR_DEG = 0.0
+TOP_PINCH_DIR_RANGE_DEG = (-45.0, 10.0)  # reachable closing-axis directions (box alignment)
+
+
+def top_pinch_rot(st: Station, dir_deg: float = TOP_PINCH_DIR_DEG) -> np.ndarray:
+    a = math.radians(float(np.clip(dir_deg, *TOP_PINCH_DIR_RANGE_DEG)))
+    return pinch_rot(st, np.array([math.cos(a), math.sin(a)]))
+
+
+# pack station: one wrist orientation from approach to retreat, the palm-down top pinch (closing
+# axis forward, across the boxes' long sides; fingers-down was out of reach above the boxes and a
+# tilted fingers-down bent the wrist up and forward); the hand rests low in front of the boxes
 PACK_REST_TCP = np.array([0.26, -0.30, 0.04])
 TURN_RAD_S = 0.8  # wrist turn rate for a large orientation change
 BIG_TURN_RAD = math.radians(90)  # larger turns: in place first, planned in joint space
@@ -619,15 +639,12 @@ class Station:
         """The arm's resting wrist orientation at the home pose for a workstation's task: with
         grip D at the bowl workstation, grip D's orientation for the bowl where it stands now (the
         hand is already turned for the grasp and never turns in view); at the pack station a fixed
-        tilted fingers-down orientation held through every pick (PACK_TILT_DEG) and a low resting
+        palm-down top pinch held through every pick (top_pinch_rot) and a low resting
         pose in front of the boxes that also serves the task look; else fingers down at home."""
         self.rest_rot, self.rest_q = self.grasp_rot, None
         self.rest_tcp, self.look_tcp = HOME_TCP, None
         if task == "pack_order":
-            from scipy.spatial.transform import Rotation
-
-            tilt = Rotation.from_rotvec(np.radians(PACK_TILT_DEG) * self.grasp_rot[:, 2])
-            R = tilt.as_matrix() @ self.grasp_rot
+            R = top_pinch_rot(self)
             q = self.solve_turn(R, PACK_REST_TCP, seed=self.home_q())
             if q is not None:
                 self.rest_rot, self.rest_q = R, q
