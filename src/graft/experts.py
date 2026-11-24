@@ -234,9 +234,10 @@ class CodePolicy:
         ]
 
     def _rot(self, phase: str):
-        """(start, end) wrist rotation of a phase: grip D turns into its orientation on the way
+        """(start, end) wrist rotation of a phase: grip D turns from the resting orientation
+        (already grip D's for the bowl as it stood, see Station.set_rest) into the grip on the way
         to the bowl, keeps it until the bowl is released, then turns back for the way home."""
-        down, grip = self.st.grasp_rot, self.R_grip
+        down, grip = self.st.rest_rot, self.R_grip
         if grip is down:
             return down, down
         place = getattr(self, "R_place", grip)
@@ -253,12 +254,14 @@ class CodePolicy:
     def actions(self):
         st = self.st
         pinch = S.HOME_TCP.copy() if self.start is None else np.asarray(self.start, float).copy()
-        if self.R_grip is not st.grasp_rot:  # grip D turns at home: get there first (a look
-            now = st.tcp_pose()[0]  # leaves the arm out of the camera's view)
+        if self.R_grip is not st.grasp_rot:  # grip D starts from home in the resting
+            for p, R in st.turn_first(st.rest_rot, pinch):  # orientation (a look leaves the arm
+                yield np.concatenate([p, S.rot6d(R), [0.0]]), "above_bowl"  # out of view)
+            now = st.tcp_pose()[0]
             n = int(np.ceil(np.linalg.norm(pinch - now) / (self.speed / S.CTRL_HZ)))
             for i in range(1, n + 1):
                 p = now + (pinch - now) * float(smoothstep(i / n))
-                yield np.concatenate([p, S.rot6d(st.grasp_rot), [0.0]]), "above_bowl"
+                yield np.concatenate([p, S.rot6d(st.rest_rot), [0.0]]), "above_bowl"
         for phase, target, c, hold in self.plan:
             if (
                 phase == "above_plate" and st.grasped
@@ -282,8 +285,8 @@ class CodePolicy:
             ang = 0.0 if R0 is R1 else np.linalg.norm(Rotation.from_matrix(R0.T @ R1).as_rotvec())
             if ang > S.BIG_TURN_RAD:  # grip D vs fingers down: never spin the hand while travelling
                 m = max(1, int(np.ceil(ang / S.TURN_RAD_S * S.CTRL_HZ)))
-                if phase == "home":  # back to the known home arm, in joint space
-                    q1, n = st.home_q(), 0
+                if phase == "home":  # back to the known resting arm, in joint space
+                    q1, n = st.rest_arm(), 0
                     m = max(m, travel)
                 else:  # orient first, in place, then travel with the orientation fixed
                     q1 = st.solve_turn(R1)

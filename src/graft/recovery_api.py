@@ -234,13 +234,13 @@ def drive(run: ProgramRun, station: S.Station, perceive, on_step=None, max_steps
             run.reply(None)
         elif kind == "look":
             if station.held is None:  # move out of the camera's view first (empty hand)
-                for p, R in station.turn_first(station.grasp_rot, CLEAR_TCP):
+                for p, R in station.turn_first(station.rest_rot, CLEAR_TCP):
                     step(p, R, closure)
                     yield
                     p0 = station.tcp_pose()[0]
                 for k in range(1, 11):
                     u = k / 10
-                    step(p0 + (CLEAR_TCP - p0) * u * u * (3 - 2 * u), station.grasp_rot, closure)
+                    step(p0 + (CLEAR_TCP - p0) * u * u * (3 - 2 * u), station.rest_rot, closure)
                     yield
             run.reply(perceive(station))
         elif kind == "tcp":

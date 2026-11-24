@@ -327,6 +327,15 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
   `tools.g1.motion_check` measures this. On seeds 1000-1005 the hand turn equals the needed
   turn, the lag is at most 4°, and every run still succeeds (bowl 0.7-0.8 cm from the plate
   centre). The production grip makes no large turn, so its motion is unchanged.
+
+  **Start pose already turned for grip D (2026-11-24, later).** With grip D, the arm's resting
+  orientation at the bowl workstation is grip D's orientation for the bowl where it stands
+  (`Station.set_rest`). The arm starts there, and the walk ends there. The survey, the looks and
+  the way home keep that orientation (`bt.arm_to` and the recovery look use `rest_rot`). So the
+  hand never turns in view before the grasp. If the turn at home sticks in a local minimum
+  (seeds 1001 and 1004, stuck at 82°), the turn is solved above the bowl and carried back to
+  home. Other workstations (pack, drawer) keep fingers down. On seeds 1000-1004 the
+  approach turn is at most 6° and every run succeeds (bowl 0.7-0.8 cm from the plate centre).
 - **Escalation can write a recovery:** `ask_human` has three modes (env `escalation`; studio
   card 2): `ask`; `generate`, where Claude writes a recovery without a person; and
   `ask_or_generate`, where the dialog has "Generate a recovery" and generation also starts

@@ -513,6 +513,9 @@ class Station:
         self.grasp_rot = grasp_rotation(np.array([1.0, 0.0]))  # near-side rim pinch, fingers down
         self.grip = GRIP
         self.q_target[self.arm_q] = self.home_q()
+        ws0 = next((w for w in self.cell if w["id"] == "workstation"), None)
+        self.set_rest(ws0["task"] if ws0 else None)
+        self.q_target[self.arm_q] = self.rest_arm()
         self.q_ref = self.q_target[self.arm_q].copy()
         self.data.qpos[self.arm_q] = self.q_target[self.arm_q]
         mujoco.mj_forward(m, self.data)
@@ -604,7 +607,25 @@ class Station:
         return _HOME_Q["q"].copy()
 
     def home_action(self) -> np.ndarray:
-        return np.concatenate([HOME_TCP, rot6d(self.grasp_rot), [0.0]])
+        return np.concatenate([HOME_TCP, rot6d(self.rest_rot), [0.0]])
+
+    def set_rest(self, task: str | None) -> None:
+        """The arm's resting wrist orientation at the home pose for a workstation's task: with
+        grip D at the bowl workstation, grip D's orientation for the bowl where it stands now (the
+        hand is already turned for the grasp and never turns in view), else fingers down."""
+        self.rest_rot, self.rest_q = self.grasp_rot, None
+        if task == "bowl_to_plate" and self.grip == "wall_normal" and self.bowl_id is not None:
+            grasp, R = wall_normal_grip(self, self.objects()["bowl"])
+            q = self.solve_turn(R, HOME_TCP, seed=self.home_q())
+            if q is None:  # stuck turning at home: turn above the bowl, carry it back to home
+                q = self.solve_turn(R, grasp + np.array([0, 0, 0.10]), seed=self.home_q())
+                q = None if q is None else self.solve_turn(R, HOME_TCP, seed=q)
+            if q is not None:
+                self.rest_rot, self.rest_q = R, q
+
+    def rest_arm(self) -> np.ndarray:
+        """Arm joints of the resting pose (the fingers-down home unless set_rest chose grip D)."""
+        return self.home_q() if self.rest_q is None else self.rest_q.copy()
 
     def fk(self, q_arm: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """TCP position (base frame) and wrist rotation for right-arm joints (robot not moved)."""
@@ -1004,10 +1025,14 @@ def walk(
     station.q_target = q_prev.copy()
     station.base = d.body("pelvis").xpos.copy()
     station.base[2] = d.body("pelvis").xpos[2]
-    if tuple(goal) in WORKSTATIONS.values():  # back to the manipulation home pose (joint space)
-        q0 = station.q_target[station.arm_q].copy()
+    if tuple(goal) in WORKSTATIONS.values():  # to this workstation's resting pose (joint space)
+        ws = next(k for k, v in WORKSTATIONS.items() if v == tuple(goal))
+        task = next((w["task"] for w in station.cell if w["id"] == ws), None)
+        station.set_rest(task)
+        q0, q1 = station.q_target[station.arm_q].copy(), station.rest_arm()
+        station.q_ref = q1.copy()
         for k in range(1, 16):
-            station.q_target[station.arm_q] = q0 + (station.home_q() - q0) * k / 15
+            station.q_target[station.arm_q] = q0 + (q1 - q0) * k / 15
             station._physics(station.q_target, round(1 / CTRL_HZ / DT))
             if frames is not None and renderer is not None:
                 renderer.update_scene(d, camera=cam_fn(station), scene_option=SHOW_VIEW)
