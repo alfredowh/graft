@@ -28,11 +28,24 @@ def one(job: dict) -> dict:
     base = {"case": job["case"], "tree": job["tree"], "seed": job["seed"], "dir": job["dir"]}
     tree = job.get("tree_def") or F.TREES[job["tree"]]
     try:
-        res = R.run_spec(tree["spec"], job["env"], out)
+        R.run_spec(tree["spec"], job["env"], out)
     except Exception as exc:  # one broken cell must not stop the catalog: record it
         return {**base, "verdict": "error", "status": "ERROR", "error": f"{exc!r}"[:400]}
+    return score(out, tree, base)
+
+
+def score(out: Path, tree: dict, base: dict) -> dict:
+    """One row from a logged run folder (also used by --rescore)."""
     log = json.loads((out / "bt_log.json").read_text(encoding="utf-8"))
     ev = log["events"]
+    end = next((e for e in reversed(ev) if e["kind"] == "run_end"), {})
+    res = {
+        "status": log.get("status", end.get("status")),
+        "truth_final": log.get("truth_final", end.get("truth_final")) or {"success": False},
+        "escalated": any(e["kind"] == "escalate" for e in ev),
+        "robot_seconds": log.get("robot_seconds", end.get("robot_seconds")),
+        "wall_seconds": log.get("wall_seconds", end.get("wall_seconds")),
+    }
     if tree["task"] == "bowl_to_plate":
         ok_check = next(
             (
@@ -42,8 +55,11 @@ def one(job: dict) -> dict:
             ),
             len(ev),
         )
-        starts = sum(
-            1 for e in ev[:ok_check] if e["kind"] == "start" and e["node"].startswith("policy(")
+        starts = sum(  # main skill + every recovery program that ran (built-in, saved, written)
+            1
+            for e in ev[:ok_check]
+            if e["kind"] == "start"
+            and e["node"].startswith(("policy(", "saved_recovery(", "generated_recovery("))
         )
     else:  # pick / drawer blocks beyond the nominal count are retries or recoveries
         acts = sum(
@@ -137,6 +153,11 @@ def main() -> None:
     ap.add_argument("--cases", nargs="*", default=[c["id"] for c in F.CASES])
     ap.add_argument("--workers", type=int, default=4, help="parallel code-tree runs")
     ap.add_argument(
+        "--rescore",
+        action="store_true",
+        help="recompute every logged row's verdict from its run folder (no new runs)",
+    )
+    ap.add_argument(
         "--video",
         action="store_true",
         help="record run.mp4 / head.mp4 and twin rehearsal videos per cell (slower)",
@@ -182,6 +203,11 @@ def main() -> None:
         if rows_path.exists()
         else []
     )
+    if args.rescore:
+        for i, r in enumerate(rows):
+            if r["verdict"] != "error" and r["tree"] in F.TREES and Path(r["dir"]).exists():
+                base = {k: r[k] for k in ("case", "tree", "seed", "dir")}
+                rows[i] = score(Path(r["dir"]), F.TREES[r["tree"]], base)
     done = {(r["case"], r["tree"], r["seed"]) for r in rows if r["verdict"] != "error"}
     rows = [r for r in rows if (r["case"], r["tree"], r["seed"]) in done]
     jobs = [

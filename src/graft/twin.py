@@ -159,7 +159,7 @@ def estimate(
                 origin=tuple(round(float(v), 4) for v in origin),
                 upside_down=bool(axis[2] < -0.7),
             )
-            if axis[2] < 0.9:  # not upright: the rim-circle centre is meaningless, use the fit
+            if axis[2] < -0.7:  # upside down: no rim on top to fit, use the model fit's centre
                 est.xy = (float(origin[0]), float(origin[1]))
         else:
             c = pts[:, :2].mean(0)

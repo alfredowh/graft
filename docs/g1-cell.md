@@ -251,6 +251,50 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
     - F20 / F24: no tree can open a jammed drawer, so asking a person is the right reaction.
   - Not yet: faults scheduled from the studio's map for task objects (the fault list accepts them),
     starting at workstation 2, carrying an object between workstations.
+- **Twin rehearsal video:** in studio runs, every rehearsal in the twin is rendered to
+  `rehearsal_NN.mp4` and played under the live view in a cyan "DIGITAL TWIN" panel: decor
+  hidden, because the twin only holds what the camera measured, with a cyan tint and scan
+  lines. The live view is framed orange as the simulated robot standing in for the real cell.
+- **Claude-written recovery (states the policy was never developed for):**
+  `generated_recovery` asks Claude (`claude-opus-5-5`, Anthropic API) for a short program on a
+  small robot API (`tools/g1/recovery_api.py`: look, move with a wrist tilt, open/close, hold).
+  The input is the twin estimate, what the tree already tried and the head-camera image. The
+  program is checked statically and rehearsed in a twin built from the same estimate. It runs
+  on the robot only if the rehearsal finishes the task; a failed rehearsal goes back to Claude
+  once with the result. Requests are cached by content and logged with tokens and dollars
+  (`data/g1_studio/claude/ledger.jsonl`), under a hard budget (`G1_CLAUDE_MAX_USD`,
+  `G1_CLAUDE_MAX_TOKENS`). Tree `deliver_code_gen` runs it after the twin recovery and before
+  the blind reset.
+  - New states: bowl upside down (F25) and a box on the plate (F26). The twin now fits the bowl's
+    axis to its point cloud with the bowl mesh (a small FoundationPose stand-in), finds unknown
+    objects on the table (class-agnostic masks), and rebuilds both in the twin. Success now
+    needs the bowl resting on a clear plate.
+  - F26, seed-1000 layout (one run, `data/g1_studio/claude_runs/F26_s1000`): the main program
+    set the bowl on the box; Claude's first program passed the rehearsal, then on the robot lifted
+    the bowl off, removed the box and placed the bowl. Simulator: success, plate clear. $0.078.
+    In a first attempt (`F26_s1000_first`) the blind reset recovery had knocked bowl and box off
+    the table before Claude was asked; hence the new order.
+  - F25 (`F25_s1000`): both of Claude's flips (grasp the base, roll the wrist) failed in the
+    rehearsal, so nothing ran on the robot and the tree asked a person. A reach probe shows the
+    arm misses large wrist tilts by 23-140°: the flip is limited by the arm and hand, not by the
+    plan. $0.52 for the two programs.
+  - A bowl on its side is not a resting state for this bowl: in 9 tries it rolled back upright or
+    off the table, so that case was dropped.
+- **Saved recoveries:** a written program that passed its rehearsal and ran on the robot is
+  saved (`data/g1_studio/recoveries/<id>`, `tools.g1.recoveries list | show | save | admit`).
+  It appears in the studio palette as "recover · saved: <id>" (rehearsed in the twin, then run;
+  no model call) and can be inserted into any tree (`deliver_tree(..., ["saved:<id>"])`,
+  `failure_catalog --add-saved <id>` or `--tree-file <studio tree>`). Gate run
+  `data/g1_studio/catalog/saved_clear_plate` (48 runs, no tokens), code v2 vs code v2 + the
+  saved F26 program `clear_plate`: identical on F01-F03, F05, F06, F08-F11, and F26 goes from
+  "asked a person" to recovered, so `clear_plate` is marked admitted. F26 is the layout the
+  program was written on, so this shows reuse without a model call, not generalisation to other
+  layouts.
+  - The run also checks the simulator changes for this feature: code v2 matches the earlier
+    logged catalog case for case. Two first versions changed old results and were fixed. The rim
+    grasp in the bowl's own frame missed a bowl tilted on the plate edge; the assist now takes
+    the nearer of the old and the new rim measure. The fitted base centre replaced the rim centre
+    for tipped bowls; it is now used only for an upside-down bowl.
 - **Same runtime as the evaluation:** the leaves reuse `tools/g1/bt.py`; the default trees from the
   quick builder are the deployment-matrix trees. Parity check: `deliver_code` with slip@30 on
   seed 1000 gives the same outcome as `tools.g1.bt` (SUCCESS, 56.2 s robot time, bowl 1.74 cm

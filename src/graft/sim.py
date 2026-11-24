@@ -533,12 +533,17 @@ class Station:
             mujoco.mj_step(self.model, d)
 
     def rim_distance(self) -> float:
-        """Pinch point to the bowl rim circle, in the bowl's own frame (any bowl orientation)."""
+        """Pinch point to the bowl rim circle: the nearer of (a) the rim height taken along world
+        z, the original assist rule, which the code program assumes and which still catches a
+        bowl the arm has tilted on the plate edge (F06 / F08 depend on it), and (b) the rim
+        circle in the bowl's own frame, for a bowl that is tipped or upside down."""
         d = self.data
         R = d.xmat[self.bowl_id].reshape(3, 3)
-        local = R.T @ (d.site_xpos[self.pinch_sid] - d.xpos[self.bowl_id])
-        radial = math.hypot(local[0], local[1])
-        return float(math.hypot(radial - BOWL_RIM_R, local[2] - BOWL_RIM_DZ))
+        rel = d.site_xpos[self.pinch_sid] - d.xpos[self.bowl_id]
+        world = math.hypot(math.hypot(rel[0], rel[1]) - BOWL_RIM_R, rel[2] - BOWL_RIM_DZ)
+        local = R.T @ rel
+        own = math.hypot(math.hypot(local[0], local[1]) - BOWL_RIM_R, local[2] - BOWL_RIM_DZ)
+        return float(min(world, own))
 
     def foot_distance(self) -> float:
         """Pinch point to the centre of the bowl's foot (its base): a grasp feature when the bowl
