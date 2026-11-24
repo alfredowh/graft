@@ -18,7 +18,7 @@ NVIDIA's comparable parts: FoundationPose (6D pose of known meshes from RGB-D), 
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 import mujoco
 import numpy as np
@@ -37,6 +37,10 @@ class ObjectEstimate:
     lifted: bool = False  # well above the table: in the hand or resting on something
     tipped: bool = False
     error_m: float | None = None  # vs simulator truth, evaluation only
+    # bowl only: its symmetry axis (opening direction) and origin from a model fit to the cloud
+    axis: tuple[float, float, float] | None = None
+    origin: tuple[float, float, float] | None = None
+    upside_down: bool = False
 
 
 @dataclass
@@ -46,6 +50,8 @@ class TwinState:
     tcp: tuple[float, float, float]
     hand_closed: bool
     grasped: bool
+    # objects the cell does not know (class-agnostic masks): id, centre xy, top z, size, yaw
+    others: list = field(default_factory=list)
     stand_ins: str = (
         "masks: simulator segmentation (SAM 3 stand-in); depth: rendered (+ optional D435 "
         "noise); camera pose: kinematics"
@@ -133,6 +139,7 @@ def estimate(
             objs[name] = ObjectEstimate(name, (float("nan"), float("nan")), float("nan"), len(pts))
             continue
         if name == "bowl":
+            axis, origin = fit_bowl_pose(station, pts)
             top = pts[pts[:, 2] > np.percentile(pts[:, 2], 80)]
             # rim circle with the known radius: ~40 % less error than a free-radius fit when the
             # bowl rests on the plate edge and tilts (data/g1_report/twin_bias.json)
@@ -146,8 +153,14 @@ def estimate(
                 z_top,
                 len(pts),
                 lifted=bool(z_top - table_z > 0.08),
-                tipped=bool(spread > 0.07),  # upright ~0.045 m + noise; on its side ~0.10 m
+                # upright ~0.045 m + noise; on its side ~0.10 m; or the fitted axis leans > 25 deg
+                tipped=bool(spread > 0.07 or -0.7 < axis[2] < 0.9),
+                axis=tuple(round(float(v), 3) for v in axis),
+                origin=tuple(round(float(v), 4) for v in origin),
+                upside_down=bool(axis[2] < -0.7),
             )
+            if axis[2] < 0.9:  # not upright: the rim-circle centre is meaningless, use the fit
+                est.xy = (float(origin[0]), float(origin[1]))
         else:
             c = pts[:, :2].mean(0)
             est = ObjectEstimate(
@@ -159,6 +172,7 @@ def estimate(
         clouds[name] = pts[idx]
     tcp = tuple(float(v) for v in station.tcp_pose()[0])
     state = TwinState(objs, float(table_z), tcp, bool(station.closure > 0.5), bool(station.grasped))
+    state.others = unknown_objects(station, cap, table_z)
     # background cloud (table + robot) for the visual, subsampled
     other = (cap["body"] >= 0) & ~np.isin(cap["body"], [m.body("bowl").id, m.body("plate").id])
     other[::2, :] = False
@@ -172,9 +186,144 @@ def estimate(
     return state, {"capture": cap, "clouds": clouds}
 
 
+# ---- bowl pose from the cloud (model fit) and unknown objects ------------------------------------
+
+_BOWL_MODEL: dict = {}
+
+
+def bowl_model_points(station: S.Station, n: int = 1500) -> np.ndarray:
+    """Surface points of the bowl's collision meshes in the bowl body frame (cached)."""
+    if "pts" not in _BOWL_MODEL:
+        m = station.model
+        bid = m.body("bowl").id
+        pts = []
+        for g in range(m.ngeom):
+            if m.geom_bodyid[g] != bid or m.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH:
+                continue
+            mid = m.geom_dataid[g]
+            v = m.mesh_vert[m.mesh_vertadr[mid] : m.mesh_vertadr[mid] + m.mesh_vertnum[mid]]
+            R = np.zeros(9)
+            mujoco.mju_quat2Mat(R, m.geom_quat[g])
+            pts.append(v @ R.reshape(3, 3).T + m.geom_pos[g])
+        allp = np.concatenate(pts)
+        idx = np.linspace(0, len(allp) - 1, min(n, len(allp))).astype(int)
+        _BOWL_MODEL["pts"] = allp[idx]
+    return _BOWL_MODEL["pts"]
+
+
+def _rot_z_to(a: np.ndarray) -> np.ndarray:
+    """A rotation taking local +z to the unit vector a."""
+    z = np.array([0.0, 0.0, 1.0])
+    v, c = np.cross(z, a), float(z @ a)
+    if np.linalg.norm(v) < 1e-9:
+        return np.eye(3) if c > 0 else np.diag([1.0, -1.0, -1.0])
+    vx = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return np.eye(3) + vx + vx @ vx / (1 + c)
+
+
+def fit_bowl_pose(station: S.Station, obs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Bowl axis (opening direction) and origin, base frame: search axis directions over the
+    sphere, fit the translation by nearest-point iterations (observed -> model), keep the best.
+    The bowl is symmetric about its axis, so yaw is not estimated. A small FoundationPose
+    stand-in for one known mesh."""
+    from scipy.spatial import cKDTree
+
+    model = bowl_model_points(station)
+    sub = obs[np.linspace(0, len(obs) - 1, min(600, len(obs))).astype(int)]
+    best = (np.inf, np.array([0.0, 0.0, 1.0]), sub.mean(0))
+    k = np.arange(160) + 0.5  # Fibonacci sphere of candidate axes
+    phi, th = np.arccos(1 - 2 * k / len(k)), math.pi * (1 + 5**0.5) * k
+    axes = np.c_[np.cos(th) * np.sin(phi), np.sin(th) * np.sin(phi), np.cos(phi)]
+    for a in axes:
+        R = _rot_z_to(a)
+        mp = model @ R.T
+        tree = cKDTree(mp)
+        t = sub.mean(0) - mp.mean(0)
+        for _ in range(6):
+            d, i = tree.query(sub - t)
+            t = (sub - mp[i]).mean(0)
+        d, _ = tree.query(sub - t)
+        err = float(np.mean(np.minimum(d, 0.02) ** 2))
+        if err < best[0]:
+            best = (err, a, t)
+    return best[1], best[2]
+
+
+def unknown_objects(station: S.Station, cap: dict, table_z: float) -> list[dict]:
+    """Movable things on the table that are not the bowl or the plate (class-agnostic masks, as
+    SAM 3 would give them): centre, top, size along the main axes, yaw."""
+    m = station.model
+    known = {"bowl", "plate"}
+    out = []
+    for b in range(1, m.nbody):
+        name = m.body(b).name
+        if name in known or m.body_jntnum[b] == 0 or name == "pelvis":
+            continue
+        if m.jnt_type[m.body_jntadr[b]] != mujoco.mjtJoint.mjJNT_FREE:
+            continue
+        mask = cap["body"] == b
+        if mask.sum() < 30:
+            continue
+        pts = backproject(station, cap["depth"], mask)
+        if len(pts) < 30 or np.percentile(pts[:, 2], 98) < table_z - 0.01:
+            continue
+        xy = pts[:, :2] - pts[:, :2].mean(0)
+        w, v = np.linalg.eigh(np.cov(xy.T))
+        main = v[:, 1]
+        proj = xy @ v
+        size = [
+            float(np.percentile(proj[:, 1], 98) - np.percentile(proj[:, 1], 2)),
+            float(np.percentile(proj[:, 0], 98) - np.percentile(proj[:, 0], 2)),
+        ]
+        top = float(np.percentile(pts[:, 2], 98))
+        lo = float(np.percentile(pts[:, 2], 2))
+        out.append(
+            {
+                "id": f"object_{len(out) + 1}",
+                "xy": [round(float(c), 4) for c in pts[:, :2].mean(0)],
+                "top_z": round(top, 4),
+                "size_m": [round(size[0], 3), round(size[1], 3), round(max(top - lo, 0.01), 3)],
+                "yaw": round(float(math.atan2(main[1], main[0])), 3),
+                "points": int(len(pts)),
+                "truth_body_eval_only": name,
+            }
+        )
+    return out
+
+
 def build_twin(state: TwinState, render: bool = False) -> S.Station:
-    """A sim copy of the cell with the estimated object poses (bowl upright on the table)."""
-    b, p = state.objects["bowl"].xy, state.objects["plate"].xy
+    """A sim copy of the cell from the estimate: bowl and plate at the estimated poses (the bowl's
+    fitted axis when it is not upright), unknown objects as graspable boxes of the measured
+    size."""
+    bowl, p = state.objects["bowl"], state.objects["plate"].xy
+    b = bowl.xy
+    upright = bowl.axis is None or bowl.axis[2] >= 0.9
     on_plate = math.dist(b, p) < 0.07  # bowl resting on the plate: put it on top, not inside
-    lay = S.Layout(bowl_xy=b, plate_xy=p, bowl_dz=0.012 if on_plate else 0.0)
-    return S.Station(lay, render=render)
+    lay = S.Layout(bowl_xy=b, plate_xy=p, bowl_dz=0.012 if on_plate and upright else 0.0)
+    extra = []
+    for o in state.others:
+        sx, sy, sz = (max(v, 0.02) / 2 for v in o["size_m"])
+        z = o["top_z"] - sz + 0.002
+        extra.append(
+            {
+                "name": o["id"],
+                "pos": [o["xy"][0], o["xy"][1], S.STAND_Z + z],  # base frame xy, world z
+                "size": [sx, sy, sz],
+                "rgba": [0.6, 0.6, 0.65, 1.0],
+                "mass": 0.1,
+                "graspable": True,
+                "yaw": o.get("yaw", 0.0),
+            }
+        )
+    st = S.Station(lay, render=render, extra_objects=extra)
+    if not upright:  # set the fitted orientation and let it settle
+        m, d = st.model, st.data
+        adr = m.jnt_qposadr[m.body("bowl").jntadr[0]]
+        q = np.zeros(4)
+        mujoco.mju_mat2Quat(q, _rot_z_to(np.array(bowl.axis)).ravel())
+        d.qpos[adr : adr + 3] = st.to_world(np.array(bowl.origin)) + np.array([0, 0, 0.004])
+        d.qpos[adr + 3 : adr + 7] = q
+        mujoco.mj_forward(m, d)
+        for _ in range(100):
+            st._physics(st.q_target)
+    return st

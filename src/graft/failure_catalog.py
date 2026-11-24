@@ -26,13 +26,13 @@ def one(job: dict) -> dict:
 
     out = Path(job["dir"])
     base = {"case": job["case"], "tree": job["tree"], "seed": job["seed"], "dir": job["dir"]}
+    tree = job.get("tree_def") or F.TREES[job["tree"]]
     try:
-        res = R.run_spec(F.TREES[job["tree"]]["spec"], job["env"], out)
+        res = R.run_spec(tree["spec"], job["env"], out)
     except Exception as exc:  # one broken cell must not stop the catalog: record it
         return {**base, "verdict": "error", "status": "ERROR", "error": f"{exc!r}"[:400]}
     log = json.loads((out / "bt_log.json").read_text(encoding="utf-8"))
     ev = log["events"]
-    tree = F.TREES[job["tree"]]
     if tree["task"] == "bowl_to_plate":
         ok_check = next(
             (
@@ -112,14 +112,69 @@ def markdown(cells: dict, trees: list[str]) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--trees", nargs="+", default=list(F.TREES), choices=list(F.TREES))
+    ap.add_argument(
+        "--trees",
+        nargs="*",
+        default=None,
+        help=f"built-in tree versions: {list(F.TREES)} (default: all unpaid ones)",
+    )
+    ap.add_argument(
+        "--add-saved",
+        nargs="*",
+        default=[],
+        metavar="ID",
+        help="also run code v2 with this saved recovery inserted after the twin recovery "
+        "(tree name saved_<ID>); no model calls",
+    )
+    ap.add_argument(
+        "--tree-file",
+        nargs="*",
+        default=[],
+        type=Path,
+        help="also run trees saved from the studio (data/g1_studio/trees/<name>.json); "
+        "tree name = file stem, task bowl_to_plate",
+    )
     ap.add_argument("--cases", nargs="*", default=[c["id"] for c in F.CASES])
     ap.add_argument("--workers", type=int, default=4, help="parallel code-tree runs")
+    ap.add_argument(
+        "--video",
+        action="store_true",
+        help="record run.mp4 / head.mp4 and twin rehearsal videos per cell (slower)",
+    )
     ap.add_argument("--out", type=Path, default=Path("data/g1_studio/catalog/run"))
     args = ap.parse_args()
     errs = F.check_cases()
     if errs:
         raise SystemExit("; ".join(errs))
+    if args.trees is None:
+        args.trees = [t for t, d in F.TREES.items() if not d.get("paid")]
+    bad = [t for t in args.trees if t not in F.TREES]
+    if bad:
+        raise SystemExit(f"unknown trees {bad}; built-in: {list(F.TREES)}")
+    from tools.g1 import bt_catalog as C
+
+    for rid in args.add_saved:  # edited trees: registered here and passed to every worker
+        spec = C.deliver_tree("code", ["twin_code", f"saved:{rid}", "reset_code"])
+        F.TREES[f"saved_{rid}"] = {
+            "label": f"code v2 + saved recovery '{rid}' after the twin recovery",
+            "spec": F._with_look(spec, "footprint"),
+            "vla": False,
+            "task": "bowl_to_plate",
+        }
+        args.trees.append(f"saved_{rid}")
+    for tf in args.tree_file:
+        raw = json.loads(tf.read_text(encoding="utf-8"))
+        spec = raw.get("spec", raw)
+        verr = C.validate(spec)
+        if verr:
+            raise SystemExit(f"{tf}: {verr}")
+        F.TREES[tf.stem] = {
+            "label": f"tree file {tf}",
+            "spec": spec,
+            "vla": False,
+            "task": "bowl_to_plate",
+        }
+        args.trees.append(tf.stem)
     args.out.mkdir(parents=True, exist_ok=True)
     rows_path = args.out / "rows.jsonl"
     rows = (
@@ -134,8 +189,12 @@ def main() -> None:
             "case": cid,
             "tree": t,
             "seed": s,
-            "env": F.env_for(F.CASE_BY_ID[cid], s),
+            "env": {
+                **F.env_for(F.CASE_BY_ID[cid], s),
+                **({"render": True, "record": True} if args.video else {}),
+            },
             "dir": str(args.out / t / f"{cid}_s{s}"),
+            "tree_def": F.TREES[t],
         }
         for t in args.trees
         for cid in args.cases

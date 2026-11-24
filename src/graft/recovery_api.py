@@ -1,0 +1,253 @@
+"""Runtime for generated recovery programs: the robot API they may call, a static check, and a
+driver that runs one program on a station step by step (the robot, or a twin for rehearsal).
+
+A program is plain Python with the API functions in scope (no imports; `math` is provided). It
+runs in its own thread and talks to the driver through a request queue, so the behavior tree
+keeps ticking (one robot step per tick, live video) and only the driver touches MuJoCo. The
+whitelist is a guard against mistakes, not a security boundary (same stance as the adversary's
+sandbox, docs/adversary/spec.md rule 4).
+"""
+
+from __future__ import annotations
+
+import ast
+import builtins
+import math
+import queue
+import threading
+import traceback
+
+import numpy as np
+from scipy.spatial.transform import Rotation, Slerp
+from tools.g1 import sim as S
+
+MAX_STEPS = 600  # 60 s of robot time per program
+IDLE_S = 20.0  # wall-clock seconds a program may compute without calling the API
+CLEAR_TCP = np.array([0.16, -0.36, 0.10])  # bt.CLEAR_TCP: arm out of the head camera's view
+REACH = {"x": [0.24, 0.46], "y": [-0.34, 0.0], "z_min_above_table": 0.004}
+
+API_DOC = """\
+Robot API (all positions in metres, robot base frame: x forward, y left, z up):
+
+look() -> dict
+    Fresh head-camera estimate. If the hand is empty the arm first moves out of the camera's
+    view. Keys: "bowl" {xy, top_z, upright, upside_down, tipped, axis (opening direction, unit
+    vector), origin (centre of the bowl's base), visible}, "plate" {xy, z, visible},
+    "others" [list of unknown objects: {id, xy, top_z, size_m [long, short, height], yaw}],
+    "holding" (None, "bowl", "plate" or "object"), "tcp" [x, y, z].
+move(xyz, tilt=(0.0, 0.0, 0.0), steps=12)
+    Straight-line move of the pinch point (between thumb and fingers) to xyz. The hand's
+    orientation is fingers pointing down, then rotated by tilt = (roll about base x, pitch about
+    base y, yaw about base z) in radians; it is interpolated over the move. 10 steps = 1 s.
+    Large tilts may not be reachable: the arm then lags its target (check tcp()).
+close_hand(steps=4), open_hand(steps=4)
+    Close or open the hand (pinch). Closing grasps an object if the pinch point is within 2.5 cm
+    of one of its grasp features (see below); opening releases it.
+hold(steps=4)   keep the current pose.
+tcp() -> [x, y, z]   current pinch point.
+holding() -> None | "bowl" | "plate" | "object"
+note(text)      write a line to the run log.
+Constants: TABLE_Z (table top height), BOWL_RIM_R = 0.047 (rim radius), BOWL_RIM_DZ = 0.038 (rim
+height above the bowl's base centre, along its axis), CLEAR_TCP, REACH (reachable pinch-point box:
+x 0.24-0.46, y -0.34-0.0; keep the pinch point at least 4 mm above the table).
+
+Grasp features (a grasp assist locks the object to the hand when the closed pinch is near one):
+- bowl: any point of its rim circle (radius 0.047 around the axis, 0.038 from the base along the
+  axis), or the centre of its base (the foot) - useful when the bowl is upside down;
+- box-like objects: the centre of the top face.
+The hand never collides with the object it is grasping; it does collide with everything else.
+"""
+
+ALLOWED_BUILTINS = {
+    k: getattr(builtins, k)
+    for k in (
+        "abs", "all", "any", "bool", "dict", "enumerate", "float", "int", "isinstance", "len",
+        "list", "max", "min", "range", "reversed", "round", "sorted", "str", "sum", "tuple",
+        "zip", "ValueError", "RuntimeError", "Exception",
+    )
+}  # fmt: skip
+FORBIDDEN_NAMES = {
+    "eval", "exec", "open", "compile", "__import__", "globals", "locals", "vars", "getattr",
+    "setattr", "delattr", "input", "exit", "quit", "breakpoint", "help", "type", "object",
+}  # fmt: skip
+
+
+def check_program(code: str) -> list[str]:
+    """Static check: syntax, no imports, no dunder access, no forbidden builtins."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError as exc:
+        return [f"syntax error: {exc}"]
+    errs = []
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Import, ast.ImportFrom)):
+            errs.append(f"line {n.lineno}: no imports (math is already in scope)")
+        elif isinstance(n, ast.Attribute) and n.attr.startswith("_"):
+            errs.append(f"line {n.lineno}: no private attributes ({n.attr})")
+        elif isinstance(n, ast.Name) and (n.id in FORBIDDEN_NAMES or n.id.startswith("__")):
+            errs.append(f"line {n.lineno}: '{n.id}' is not allowed")
+        elif isinstance(n, (ast.Global, ast.Nonlocal, ast.With, ast.AsyncFunctionDef, ast.Await)):
+            errs.append(f"line {n.lineno}: {type(n).__name__} is not allowed")
+    return errs
+
+
+class Abort(Exception):
+    """The driver stopped the program (step budget, or the run is stopping)."""
+
+
+def _tilt_rot(base: np.ndarray, tilt) -> np.ndarray:
+    roll, pitch, yaw = (float(v) for v in tilt)
+    return Rotation.from_euler("xyz", [roll, pitch, yaw]).as_matrix() @ base
+
+
+class ProgramRun:
+    """One program in a worker thread; `requests()` yields what it asks for, `reply()` answers."""
+
+    def __init__(self, code: str):
+        self.code = code
+        self.req: queue.Queue = queue.Queue(maxsize=1)
+        self.resp: queue.Queue = queue.Queue(maxsize=1)
+        self.notes: list[str] = []
+        self.error: str | None = None
+        self.steps = 0  # robot steps it caused (0: it only looked or explained why not)
+        self.thread = threading.Thread(target=self._main, daemon=True)
+
+    def _call(self, kind: str, *args):
+        self.req.put((kind, args))
+        r = self.resp.get()
+        if isinstance(r, Abort):
+            raise r
+        return r
+
+    def _main(self) -> None:
+        api = {
+            "look": lambda: self._call("look"),
+            "move": lambda xyz, tilt=(0.0, 0.0, 0.0), steps=12: self._call(
+                "move", [float(v) for v in xyz], [float(v) for v in tilt], int(steps)
+            ),
+            "close_hand": lambda steps=4: self._call("grip", 1.0, int(steps)),
+            "open_hand": lambda steps=4: self._call("grip", 0.0, int(steps)),
+            "hold": lambda steps=4: self._call("hold", int(steps)),
+            "tcp": lambda: self._call("tcp"),
+            "holding": lambda: self._call("holding"),
+            "note": lambda text: self.notes.append(str(text)[:300]),
+            "math": math,
+            "TABLE_Z": S.TABLE_H - S.STAND_Z,
+            "BOWL_RIM_R": S.BOWL_RIM_R,
+            "BOWL_RIM_DZ": S.BOWL_RIM_DZ,
+            "CLEAR_TCP": [float(v) for v in CLEAR_TCP],
+            "REACH": REACH,
+        }
+        g = {"__builtins__": ALLOWED_BUILTINS, **api}
+        try:
+            exec(compile(self.code, "<recovery>", "exec"), g)  # noqa: S102 (checked, sandboxed)
+        except Abort as exc:
+            self.error = f"stopped: {exc}"
+        except Exception:  # the program's own bug: reported back to the writer
+            tb = traceback.format_exc(limit=3).splitlines()
+            self.error = "\n".join(line for line in tb if "<recovery>" in line or "Error" in line)
+        self.req.put(("done", ()))
+
+    def start(self) -> None:
+        self.thread.start()
+
+    def next_request(self):
+        try:
+            return self.req.get(timeout=IDLE_S)
+        except queue.Empty:
+            self.error = f"no robot call for {IDLE_S:.0f} s (endless loop?)"
+            return ("done", ())
+
+    def reply(self, value) -> None:
+        self.resp.put(value)
+
+
+def drive(run: ProgramRun, station: S.Station, perceive, on_step=None, max_steps: int = MAX_STEPS):
+    """Generator: serve the program's requests on `station`, yielding once per robot step.
+    perceive(station) -> dict (the look() result). on_step(info) is called after each step."""
+    steps = 0
+    closure = 0.0
+    run.start()
+
+    def step(p, R, c):
+        nonlocal steps
+        info = station.step(np.concatenate([p, S.rot6d(R), [c]]))
+        steps += 1
+        run.steps = steps
+        if on_step:
+            on_step(info)
+
+    while True:
+        kind, args = run.next_request()
+        if kind == "done":
+            return
+        if steps >= max_steps:
+            run.reply(Abort(f"step budget of {max_steps} used"))
+            continue
+        p0, R0 = station.tcp_pose()
+        if kind == "move":
+            xyz, tilt, n = args
+            target = np.array(xyz)
+            Rt = _tilt_rot(station.grasp_rot, tilt)
+            slerp = Slerp([0, 1], Rotation.from_matrix([R0, Rt]))
+            n = max(1, min(n, 80))
+            for k in range(1, n + 1):
+                u = k / n
+                s = u * u * (3 - 2 * u)
+                step(p0 + (target - p0) * s, slerp([s]).as_matrix()[0], closure)
+                yield
+            run.reply(None)
+        elif kind in ("grip", "hold"):
+            if kind == "grip":
+                closure, n = args
+            else:
+                (n,) = args
+            for _ in range(max(1, min(n, 40))):
+                step(p0, R0, closure)
+                yield
+            run.reply(None)
+        elif kind == "look":
+            if station.held is None:  # move out of the camera's view first (empty hand)
+                for k in range(1, 11):
+                    u = k / 10
+                    step(p0 + (CLEAR_TCP - p0) * u * u * (3 - 2 * u), station.grasp_rot, closure)
+                    yield
+            run.reply(perceive(station))
+        elif kind == "tcp":
+            run.reply([round(float(v), 4) for v in station.tcp_pose()[0]])
+        elif kind == "holding":
+            h = station.held
+            run.reply(None if h is None else h if h in ("bowl", "plate") else "object")
+        else:
+            run.reply(Abort(f"unknown request {kind}"))
+
+
+def look_result(state, station: S.Station) -> dict:
+    """A twin estimate as the program sees it (no simulator truth)."""
+    o = state.objects
+    b, p = o["bowl"], o["plate"]
+    vis_b, vis_p = b.points >= 30, p.points >= 30
+    h = station.held
+    return {
+        "bowl": {
+            "xy": [round(v, 4) for v in b.xy] if vis_b else None,
+            "top_z": round(b.z, 4) if vis_b else None,
+            "upright": bool(vis_b and not b.tipped and not b.upside_down),
+            "upside_down": bool(b.upside_down),
+            "tipped": bool(b.tipped),
+            "axis": list(b.axis) if b.axis else None,
+            "origin": list(b.origin) if b.origin else None,
+            "visible": bool(vis_b),
+        },
+        "plate": {
+            "xy": [round(v, 4) for v in p.xy] if vis_p else None,
+            "z": round(p.z, 4) if vis_p else None,
+            "visible": bool(vis_p),
+        },
+        "others": [
+            {k: v for k, v in x.items() if k in ("id", "xy", "top_z", "size_m", "yaw")}
+            for x in state.others
+        ],
+        "holding": None if h is None else h if h in ("bowl", "plate") else "object",
+        "tcp": [round(float(v), 4) for v in station.tcp_pose()[0]],
+    }

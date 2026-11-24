@@ -154,6 +154,32 @@ CASES: list[dict] = [
     },
 ]
 
+# ---- states no built-in recovery handles (they need new code: Claude-written recovery) ---------
+CASES += [
+    {
+        "id": "F25",
+        "mode": "bowl upside down",
+        "cause": "bowl turned over on the table (scene)",
+        "effect": "the rim pinch finds no rim; every built-in recovery needs an upright bowl",
+        "detect": "look: fitted bowl axis points down (upside_down)",
+        "react": "new code: turn the bowl over, then place it; else ask a person",
+        "origin": "designed (user request: states the policy was never developed for)",
+        "scene": {**_BASE, "bowl_pose": "upside_down"},
+        "faults": [],
+    },
+    {
+        "id": "F26",
+        "mode": "a box lies on the plate",
+        "cause": "6 x 4.5 x 3.5 cm box on the plate (scene)",
+        "effect": "the bowl is set down on the box, not on the plate",
+        "detect": "look: bowl lifted / unknown object on the plate",
+        "react": "new code: clear the plate, then place the bowl; else ask a person",
+        "origin": "designed (user request: states the policy was never developed for)",
+        "scene": {**_BASE, "plate_items": [{"size_m": [0.06, 0.045, 0.035]}]},
+        "faults": [],
+    },
+]
+
 # ---- pack an order and load a drawer (tools/g1/tasks.py). A pick-and-place block approaches for
 # steps 0-15, grips 16-19, lifts 20-25, carries 26-35, lowers 36-41 and lets go at 42; `during`
 # points a fault at one block (the second item's pick, the drawer opening).
@@ -406,6 +432,13 @@ TREES: dict[str, dict] = {
         "spec": _with_look(C.TEMPLATES["deliver_smolvla"]["spec"], "footprint"),
         "vla": True,
         "task": "bowl_to_plate",
+    },
+    "code_gen": {
+        "label": "code + twin + reset + Claude-written recovery (paid API)",
+        "spec": _with_look(C.TEMPLATES["deliver_code_gen"]["spec"], "footprint"),
+        "vla": False,
+        "task": "bowl_to_plate",
+        "paid": True,
     },
     "pack_v1": {
         "label": "pack job (v1: each ordered item checked, 2 tries)",

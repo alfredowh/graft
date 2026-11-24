@@ -34,7 +34,7 @@ def test_deliver_tree_matches_the_evaluated_tree():
 
 def test_unbuilt_blocks_are_rejected():
     spec = C.deliver_tree("code", [])
-    spec["children"][1]["children"].insert(1, C.skill_node("recover_muse_code"))
+    spec["children"][1]["children"].insert(1, C.skill_node("recover_demo"))
     errs = C.validate(spec)
     assert any("not built" in e for e in errs)
     for t in C.TOOLS:

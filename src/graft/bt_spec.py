@@ -576,6 +576,230 @@ class RehearseLeaf(Leaf):
         yield
 
 
+class GeneratedRecoveryLeaf(Leaf):
+    """Claude writes a recovery program from the twin (tools/g1/recovery_writer.py); it is
+    rehearsed in a twin built from the same estimate and runs on the robot only if the rehearsal
+    finishes the task. A failed rehearsal goes back to the writer once more (attempts)."""
+
+    def run(self):
+        from tools.g1 import recovery_api as RA
+        from tools.g1 import recovery_writer as W
+
+        ctx, st = self.ctx, self.ctx.station
+        tw = ctx.twin
+        if tw is None:
+            ctx.log("recovery_skip", node=self.name, reason="no twin: add 'look' first")
+            self.result = False
+            return
+        if tw.objects["bowl"].points < 30:  # nothing to plan on (and no twin can be built)
+            ctx.log("recovery_skip", node=self.name, reason="the bowl is not visible")
+            self.result = False
+            return
+        situation = {"estimate": RA.look_result(tw, st), "tried_so_far": tried_summary(ctx)}
+        snap = next((e["snapshot"] for e in reversed(ctx.events) if e["kind"] == "twin"), None)
+        img = ctx.out / snap / "rgb.png" if snap else None
+        image = img.read_bytes() if img is not None and img.exists() else None
+        retry, code, ok = None, None, False
+        for k in range(1, int(self.p["attempts"]) + 1):
+            ctx.log("recovery_writing", node=self.name, attempt=k, model=W.MODEL)
+            yield
+            r = W.write(situation, image, retry, run_dir=ctx.out)
+            ctx.generated = getattr(ctx, "generated", 0) + 1
+            stem = f"recovery_{ctx.generated:02d}"
+            (ctx.out / f"{stem}.json").write_text(
+                json.dumps({"situation": situation, "retry": retry, "answer": r}, indent=1),
+                encoding="utf-8",
+            )
+            code = r.get("code")
+            if code:
+                (ctx.out / f"{stem}.py").write_text(code + "\n", encoding="utf-8")
+            usage = r.get("usage") or {}
+            ctx.log(
+                "generated_code",
+                node=self.name,
+                attempt=k,
+                file=f"{stem}.py" if code else None,
+                model=r.get("model", W.MODEL),
+                cached=r.get("cached", False),
+                usd=r.get("usd", 0.0),
+                tokens=usage.get("input_tokens", 0) + usage.get("output_tokens", 0),
+                plan=r.get("plan"),
+                error=r.get("error"),
+            )
+            if not code:
+                if r.get("error", "").startswith(("budget", "refused", "API", "network")):
+                    break
+                retry = {"code": "", "result": {"error": r.get("error")}}
+                continue
+            errs = RA.check_program(code)
+            if errs:
+                ctx.log("program_rejected", node=self.name, attempt=k, errors=errs)
+                retry = {"code": code, "result": {"static_check_errors": errs}}
+                continue
+            try:
+                verdict, run, after = self.rehearse(RA, code)
+            except Exception as exc:  # a twin that cannot be built or simulated: not on the robot
+                ctx.log("twin_rehearsal_error", node=self.name, attempt=k, error=repr(exc)[:300])
+                break
+            ctx.log(
+                "twin_rehearsal",
+                node=self.name,
+                generated=True,
+                attempt=k,
+                program_error=run.error,
+                notes=run.notes,
+                **verdict,
+            )
+            if verdict["success"]:
+                ok = True
+                break
+            if run.steps == 0 and run.error is None:  # the writer declined: no retry
+                ctx.log("recovery_declined", node=self.name, attempt=k, notes=run.notes)
+                break
+            res = {k2: v for k2, v in verdict.items() if k2 not in ("video", "frames")}
+            retry = {
+                "code": code,
+                "result": {
+                    **res,
+                    "program_error": run.error,
+                    "notes": run.notes,
+                    "twin_after": after,
+                },
+            }
+        if not ok:
+            self.result = False
+            return
+
+        def perceive(station):
+            state = B.perceive(ctx, "generated")
+            ctx.twin = state
+            return RA.look_result(state, station)
+
+        def on_step(info):
+            for e in info.events:
+                ctx.log(e, node=self.name)
+
+        run = RA.ProgramRun(code)
+        yield from RA.drive(run, st, perceive, on_step)
+        ctx.log("generated_run", node=self.name, program_error=run.error, notes=run.notes)
+        self.result = run.error is None
+        if self.result:  # keep it: any tree can reuse it as a saved recovery (candidate)
+            from tools.g1 import recoveries
+
+            rid = recoveries.save(
+                code,
+                {
+                    "source_run": str(ctx.out),
+                    "source_file": f"recovery_{ctx.generated:02d}.py",
+                    "model": r.get("model"),
+                    "plan": r.get("plan"),
+                    "usd": r.get("usd"),
+                    "key": r.get("key"),
+                    "situation": situation["estimate"],
+                },
+                name=f"gen_{r.get('key', 'x')[:8]}",
+            )
+            ctx.log("recovery_saved", node=self.name, recovery=rid, status="candidate")
+
+
+class SavedRecoveryLeaf(Leaf):
+    """A saved recovery program (tools/g1/recoveries.py): rehearse in the twin, then run."""
+
+    def run(self):
+        from tools.g1 import recoveries
+        from tools.g1 import recovery_api as RA
+
+        ctx, rid = self.ctx, self.p["recovery"]
+        try:
+            code, meta = recoveries.load(rid)
+        except KeyError as exc:
+            ctx.log("recovery_skip", node=self.name, reason=str(exc))
+            self.result = False
+            return
+        if ctx.twin is None or ctx.twin.objects["bowl"].points < 30:
+            ctx.log("recovery_skip", node=self.name, reason="no twin with a visible bowl")
+            self.result = False
+            return
+        if self.p["rehearse_first"]:
+            try:
+                verdict, run, _ = rehearse_program(ctx, RA, code)
+            except Exception as exc:
+                ctx.log("twin_rehearsal_error", node=self.name, error=repr(exc)[:300])
+                self.result = False
+                return
+            ctx.log(
+                "twin_rehearsal",
+                node=self.name,
+                saved=rid,
+                program_error=run.error,
+                notes=run.notes,
+                **verdict,
+            )
+            if not verdict["success"]:
+                self.result = False
+                return
+            yield
+
+        def perceive(station):
+            state = B.perceive(ctx, "saved")
+            ctx.twin = state
+            return RA.look_result(state, station)
+
+        def on_step(info):
+            for e in info.events:
+                ctx.log(e, node=self.name)
+
+        run = RA.ProgramRun(code)
+        yield from RA.drive(run, ctx.station, perceive, on_step)
+        ctx.log("saved_run", node=self.name, recovery=rid, program_error=run.error, notes=run.notes)
+        self.result = run.error is None
+
+    def rehearse(self, RA, code: str):
+        return rehearse_program(self.ctx, RA, code)
+
+
+def rehearse_program(ctx, RA, code: str):
+    """Run a recovery program in a twin built from the latest estimate (rendered in studio runs).
+    Returns (verdict, run, look result of the twin afterwards)."""
+    sim_twin = T.build_twin(ctx.twin, render=False)
+    rend = mujoco.Renderer(sim_twin.model, *REHEARSAL_SIZE) if ctx.render else None
+    frames = []
+
+    def tperceive(station):
+        state, _ = T.estimate(station, noise=True)
+        return RA.look_result(state, station)
+
+    run = RA.ProgramRun(code)
+    for _ in RA.drive(run, sim_twin, tperceive):
+        if rend is not None:
+            frames.append(twin_frame(sim_twin, rend))
+    verdict = sim_twin.success()
+    verdict["success"] = bool(verdict["success"] and run.error is None)
+    if frames:
+        ctx.rehearsals = getattr(ctx, "rehearsals", 0) + 1
+        name = f"rehearsal_{ctx.rehearsals:02d}.mp4"
+        imageio.mimwrite(ctx.out / name, frames, fps=S.CTRL_HZ * 2, macro_block_size=8)
+        verdict.update(video=name, frames=len(frames))
+    if rend is not None:
+        rend.close()
+    state, _ = T.estimate(sim_twin, noise=True)
+    return verdict, run, RA.look_result(state, sim_twin)
+
+
+def tried_summary(ctx) -> list[dict]:
+    """What the tree already tried, from the event log (blocks and checks, no truth)."""
+    out = []
+    for e in ctx.events:
+        if e["kind"] == "end" and not e["node"].startswith(("walk", "look", "survey", "move_arm")):
+            out.append({"block": e["node"], "ok": e["ok"], "t": e["t"]})
+        elif e["kind"] == "condition":
+            d = {k: v for k, v in e.items() if k not in ("t", "kind", "node", "tool")}
+            out.append({"check": e["node"], **d})
+        elif e["kind"] == "disturbance":
+            out.append({"event": "disturbance", "type": e.get("type"), "object": e.get("object")})
+    return out[-20:]
+
+
 REHEARSAL_SIZE = (360, 480)  # height, width
 TWIN_TINT = np.array([0.45, 0.85, 1.0], np.float32)  # cyan: the digital twin, not the robot
 
@@ -678,7 +902,8 @@ class CondLeaf(Leaf):
                 "points": o.points
             }
         if tid == "is_upright":
-            return bool(seen and not o.tipped), {"tipped": o.tipped}
+            ok = seen and not o.tipped and not o.upside_down
+            return bool(ok), {"tipped": o.tipped, "upside_down": o.upside_down}
         if tid == "in_region":
             box = C.REGIONS[p["region"]]
             ok = (
@@ -690,11 +915,14 @@ class CondLeaf(Leaf):
         if tid == "on_top_of":
             t = ctx.twin.objects[p["target"]]
             d = math.dist(o.xy, t.xy) if o.points >= 30 and t.points >= 30 else float("inf")
-            ok = d < float(p["max_dist_m"]) and not o.tipped and not o.lifted
+            clear = all(math.dist(x["xy"], t.xy) > 0.08 for x in ctx.twin.others)
+            ok = d < float(p["max_dist_m"]) and not (o.tipped or o.upside_down or o.lifted)
+            ok = ok and clear
             ctx.log(
                 "check", node=self.name, perceived_dist_m=round(d, 4), truth=ctx.station.success()
             )
-            return bool(ok), {"perceived_dist_m": round(d, 4) if math.isfinite(d) else None}
+            dist = round(d, 4) if math.isfinite(d) else None
+            return bool(ok), {"perceived_dist_m": dist, "plate_clear": clear}
         raise KeyError(tid)
 
     def task_check(self) -> tuple[bool, dict]:
@@ -734,6 +962,8 @@ LEAVES = {
     "open_hand": OpenHandLeaf,
     "policy": PolicyLeaf,
     "rehearse_in_twin": RehearseLeaf,
+    "generated_recovery": GeneratedRecoveryLeaf,
+    "saved_recovery": SavedRecoveryLeaf,
     "task_look": TaskLookLeaf,
     "pick_place": PickPlaceLeaf,
     "drawer": DrawerLeaf,
@@ -794,8 +1024,23 @@ def scene_layout(seed: int, scene: dict | None) -> tuple[S.Layout, list[dict]]:
         tuple(map(float, scene["bowl_xy"])),
         tuple(map(float, scene["plate_xy"])),
         layout.bowl_yaw if yaw is None else math.radians(float(yaw)),
+        bowl_pose=scene.get("bowl_pose", "upright"),
     )
     extra = []
+    for i, it in enumerate(scene.get("plate_items") or []):  # something left lying on the plate
+        sx, sy, sz = (float(v) / 2 for v in it["size_m"])
+        px, py = layout.plate_xy
+        extra.append(
+            {
+                "name": f"plate_item{i}",
+                "pos": [px + 0.012 * i, py - 0.01 * i, S.TABLE_H + 0.012 + sz + 0.04 * i],
+                "size": [sx, sy, sz],
+                "rgba": [0.75, 0.15, 0.15, 1.0],
+                "mass": 0.12,
+                "graspable": True,
+                "yaw": float(it.get("yaw", 0.3)),
+            }
+        )
     for i, ob in enumerate(scene.get("obstacles") or []):
         h = float(ob.get("size_m", 0.05)) / 2
         extra.append(

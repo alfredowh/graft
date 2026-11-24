@@ -31,6 +31,7 @@ ITEMS = [*PACK_ITEMS, DRAWER_PART]
 CONTAINERS = ["tray", "drawer"]
 TASK_IDS = ["bowl_to_plate", "pack_order", "load_drawer"]
 DRAWER_TRAVEL_M = 0.08  # task_specs.DRAWER["travel"]
+BOWL_POSES = ["upright", "upside_down", "on_side"]  # sim.BOWL_POSES
 # base-frame boxes (x, y metres): the measured reach map and the bowl area of the training layouts
 REGIONS = {
     "reach_map": {"x": [0.29, 0.41], "y": [-0.30, -0.05]},
@@ -152,6 +153,25 @@ TOOLS: list[dict] = [
         "only if the bowl ends on the plate in the twin.",
     },
     {
+        "id": "generated_recovery",
+        "kind": "action",
+        "label": "Claude writes recovery code",
+        "params": [_enum("model", ["claude"], label=""), _num("attempts", 2, 1, 3, step=1)],
+        "doc": "Claude (claude-opus-5-5) writes a new recovery program from the latest twin, what "
+        "was tried and the head-camera image. It is rehearsed in a twin first and runs on the "
+        "robot only if the rehearsal finishes the task; a failed rehearsal goes back to Claude. "
+        "Paid API: budget in tools/g1/recovery_writer.py.",
+    },
+    {
+        "id": "saved_recovery",
+        "kind": "action",
+        "label": "run saved recovery",
+        "params": [_text("recovery", "", label=""), _bool("rehearse_first", True)],
+        "doc": "Run a saved recovery program (data/g1_studio/recoveries/<id>, e.g. one Claude "
+        "wrote earlier) on the latest twin: rehearsed in the twin first (default), then on the "
+        "robot. No model call.",
+    },
+    {
         "id": "ask_human",
         "kind": "action",
         "label": "ask a person",
@@ -268,15 +288,6 @@ TOOLS: list[dict] = [
         "doc": "Where the robot stands.",
     },
     # ---- planned, not built --------------------------------------------------------------------
-    {
-        "id": "muse_recovery_code",
-        "kind": "action",
-        "label": "Muse writes recovery code from twin",
-        "params": [],
-        "enabled": False,
-        "doc": "Not built: today the twin recovery re-plans the code program on the twin's poses; "
-        "a generator writing new code from the twin state is future work.",
-    },
     {
         "id": "request_demo",
         "kind": "action",
@@ -404,16 +415,18 @@ SKILLS: list[dict] = [
         "doc": "All recoveries failed: ask a person.",
     },
     {
-        "id": "recover_muse_code",
-        "name": "recover · Muse-written code from twin",
+        "id": "recover_generated_code",
+        "name": "recover · Claude-written code",
         "role": "recovery",
-        "recovery": "muse_code",
-        "enabled": False,
+        "recovery": "generated_code",
         "children": [
             tool("look", release_first=True),
-            {"type": "tool", "tool": "muse_recovery_code", "params": {}},
+            tool("generated_recovery"),
+            *_check(),
         ],
-        "doc": "Not built: the generator writes new recovery code from the twin state.",
+        "doc": "Look, let Claude write a recovery program for this situation, rehearse it in "
+        "the twin, run it, check. For states no built-in recovery handles (bowl upside down, "
+        "something on the plate).",
     },
     {
         "id": "recover_demo",
@@ -643,6 +656,17 @@ def check_scene(scene: dict | None) -> tuple[list[str], list[str]]:
                 errs.append(f"obstacle {i + 1}: overlaps the {name}")
     if len(scene.get("obstacles") or []) > 4:
         errs.append("scene: at most 4 obstacles")
+    if scene.get("bowl_pose", "upright") not in BOWL_POSES:
+        errs.append(f"scene: bowl_pose must be one of {BOWL_POSES}")
+    items = scene.get("plate_items") or []
+    if len(items) > 2:
+        errs.append("scene: at most 2 items on the plate")
+    for i, it in enumerate(items):
+        sz = it.get("size_m")
+        if not (isinstance(sz, list) and len(sz) == 3 and all(0.02 <= v <= 0.08 for v in sz)):
+            errs.append(f"plate item {i + 1}: size_m must be 3 values of 0.02-0.08 m")
+    if scene.get("bowl_pose", "upright") != "upright" or items:
+        warns.append("the main program assumes an upright bowl and an empty plate")
     if scene.get("obstacles"):
         warns.append("obstacles are not in the camera twin: a twin rehearsal ignores them")
     return errs, warns
@@ -714,6 +738,20 @@ def skill_node(sid: str, **overrides) -> dict:
     }
 
 
+def saved_skill_node(rid: str) -> dict:
+    """The recovery skill of a saved program (look, run it, look, check)."""
+    return {
+        "type": "skill",
+        "skill": f"recover_saved_{rid}",
+        "name": f"recover · saved: {rid}",
+        "children": [
+            tool("look", release_first=True),
+            tool("saved_recovery", recovery=rid),
+            *_check(),
+        ],
+    }
+
+
 def deliver_tree(
     main: str = "code", recoveries: list[str] | None = None, monitor: bool = False
 ) -> dict:
@@ -725,7 +763,10 @@ def deliver_tree(
     main_skill["children"][0]["params"]["monitor"] = monitor
     kids = [main_skill]
     for r in recoveries if recoveries is not None else ["twin_code"]:
-        kids.append(skill_node(rec_skill[r]))
+        if r.startswith("saved:"):  # a saved recovery program (tools/g1/recoveries.py)
+            kids.append(saved_skill_node(r.split(":", 1)[1]))
+        else:
+            kids.append(skill_node(rec_skill[r]))
     kids.append(skill_node("escalate"))
     return {
         "type": "sequence",
@@ -748,6 +789,13 @@ TEMPLATES = {
         "name": "Deliver · SmolVLA + twin recovery",
         "task": "bowl_to_plate",
         "spec": deliver_tree("smolvla", ["twin_code"]),
+    },
+    "deliver_code_gen": {
+        "name": "Deliver · code + twin + reset + Claude recovery",
+        "task": "bowl_to_plate",
+        # Claude before the blind reset: a reset on a state it was not made for can knock the
+        # bowl off the table (F26, first run: data/g1_studio/claude_runs/F26_s1000)
+        "spec": deliver_tree("code", ["twin_code", "generated_code", "reset_code"]),
     },
     "go_to_workstation": {
         "name": "Go to workstation",
@@ -1026,9 +1074,11 @@ def to_btcpp_xml(spec: dict, tree_id: str = "Main") -> str:
 
 
 def catalog() -> dict:
+    from tools.g1 import recoveries  # saved programs appear as recovery skills (read each call)
+
     return {
         "tools": TOOLS,
-        "skills": SKILLS,
+        "skills": SKILLS + recoveries.skills(),
         "tasks": TASKS,
         "environments": ENVIRONMENTS,
         "templates": TEMPLATES,

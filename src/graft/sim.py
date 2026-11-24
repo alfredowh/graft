@@ -115,6 +115,9 @@ class Layout:
     plate_xy: tuple[float, float] = (0.34, -0.05)
     bowl_yaw: float = 0.0
     bowl_dz: float = 0.0  # extra height (e.g. resting on the plate in a twin)
+    # upright | upside_down | on_side (opening towards bowl_side_dir, a base-frame yaw in rad)
+    bowl_pose: str = "upright"
+    bowl_side_dir: float = math.pi  # on its side: opening faces the robot by default
 
     @staticmethod
     def sample(rng: np.random.Generator) -> Layout:
@@ -244,13 +247,15 @@ def build_scene(
         ]:  # paths would resolve against the robot's meshdir
             if el.file:
                 el.file = str(LIBERO_ASSETS / asset / el.file)
+        pose = layout.bowl_pose if name == "bowl" else "upright"
+        quat, dz = bowl_pose_quat(pose, yaw, layout.bowl_side_dir)
         frame = wb.add_frame(
             pos=[
                 bowl_o[0] + xy[0],
                 bowl_o[1] + xy[1],
-                TABLE_H + 0.003 + (layout.bowl_dz if name == "bowl" else 0.0),
+                TABLE_H + 0.003 + dz + (layout.bowl_dz if name == "bowl" else 0.0),
             ],
-            quat=[math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)],
+            quat=quat,
         )
         body = frame.attach_body(child.worldbody.first_body().bodies[0], f"{name}_", "")
         body.pos = [0, 0, 0]  # LIBERO keeps a -0.1 m y offset on the inner body
@@ -262,14 +267,20 @@ def build_scene(
     for obj in extra_objects or []:
         pos = list(obj["pos"])
         pos[0], pos[1] = pos[0] + bowl_o[0], pos[1] + bowl_o[1]  # obstacles: the bowl station
-        b = wb.add_body(name=obj["name"], pos=pos)
+        yaw = float(obj.get("yaw", 0.0))
+        quat = [math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)]
+        b = wb.add_body(name=obj["name"], pos=pos, quat=quat)
         b.add_freejoint()
+        size = obj.get("size", [0.025] * 3)
         b.add_geom(
             type=G.mjGEOM_BOX,
-            size=obj.get("size", [0.025] * 3),
+            size=size,
             rgba=obj.get("rgba", [0.9, 0.7, 0.1, 1]),
             mass=obj.get("mass", 0.05),
         )
+        if obj.get("graspable"):  # grasp feature: the top-face centre (like the task boxes)
+            b.add_site(name=f"gp_{obj['name']}", pos=[0, 0, size[2]], size=[0.004] * 3)
+            graspable.append(obj["name"])
     torso = spec.body("torso_link")
     p = math.radians(62)
     torso.add_camera(
@@ -308,6 +319,30 @@ def build_scene(
     return spec
 
 
+BOWL_RIM_R, BOWL_RIM_DZ = 0.047, 0.038  # rim circle radius and height above the bowl origin
+BOWL_POSES = ("upright", "upside_down", "on_side")
+BOWL_ON_PLATE_MAX_DZ = 0.03  # bowl origin above the plate origin when it rests on the plate
+
+
+def bowl_pose_quat(pose: str, yaw: float, side_dir: float) -> tuple[list[float], float]:
+    """World quaternion (w, x, y, z) and lift above the table for a bowl pose. upside_down: turned
+    over about x (rests on its rim); on_side: its opening points along `side_dir`."""
+    qz = np.array([math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)])
+    if pose == "upright":
+        return qz.tolist(), 0.0
+    out = np.zeros(4)
+    if pose == "upside_down":
+        mujoco.mju_mulQuat(out, np.array([0.0, 1.0, 0.0, 0.0]), qz)
+        return out.tolist(), BOWL_RIM_DZ + 0.006
+    if pose == "on_side":
+        # local +z (the opening) -> world (cos d, sin d, 0): tip about the axis normal to it
+        axis = np.array([-math.sin(side_dir), math.cos(side_dir), 0.0])
+        q_tip = np.array([math.cos(math.pi / 4), *(math.sin(math.pi / 4) * axis)])
+        mujoco.mju_mulQuat(out, q_tip, qz)
+        return out.tolist(), BOWL_RIM_R + 0.008
+    raise ValueError(f"bowl pose must be one of {BOWL_POSES}")
+
+
 @dataclass
 class StepInfo:
     grasped: bool
@@ -332,6 +367,7 @@ class Station:
         self.layout = layout
         self.cell = K.normalize_cell(cell)
         self.model = build_scene(layout, extra_objects, self.cell).compile()
+        self.extra_names = [o["name"] for o in extra_objects or []]
         self.data = mujoco.MjData(self.model)
         m = self.model
         self.arm_q = np.array([m.jnt_qposadr[m.joint(n).id] for n in RIGHT_ARM])
@@ -497,19 +533,23 @@ class Station:
             mujoco.mj_step(self.model, d)
 
     def rim_distance(self) -> float:
-        """Pinch point to the bowl rim circle."""
+        """Pinch point to the bowl rim circle, in the bowl's own frame (any bowl orientation)."""
         d = self.data
-        pinch = d.site_xpos[self.pinch_sid]
-        bowl = d.xpos[self.bowl_id]
-        rim_r, rim_dz = 0.047, 0.038
-        dxy = pinch[:2] - bowl[:2]
-        radial = np.linalg.norm(dxy)
-        return float(math.hypot(radial - rim_r, pinch[2] - (bowl[2] + rim_dz)))
+        R = d.xmat[self.bowl_id].reshape(3, 3)
+        local = R.T @ (d.site_xpos[self.pinch_sid] - d.xpos[self.bowl_id])
+        radial = math.hypot(local[0], local[1])
+        return float(math.hypot(radial - BOWL_RIM_R, local[2] - BOWL_RIM_DZ))
+
+    def foot_distance(self) -> float:
+        """Pinch point to the centre of the bowl's foot (its base): a grasp feature when the bowl
+        lies upside down (the base is then on top)."""
+        d = self.data
+        return float(np.linalg.norm(d.site_xpos[self.pinch_sid] - d.xpos[self.bowl_id]))
 
     def grasp_distance(self, name: str) -> float:
-        """Pinch point to the object's grasp feature: the bowl rim, else its `gp_<name>` site."""
+        """Pinch point to the object's grasp feature: the bowl rim or foot, else `gp_<name>`."""
         if name == "bowl":
-            return self.rim_distance()
+            return min(self.rim_distance(), self.foot_distance())
         d = self.data
         return float(
             np.linalg.norm(
@@ -579,14 +619,24 @@ class Station:
         o = self.objects()
         R = self.data.xmat[self.bowl_id].reshape(3, 3)
         xy = float(np.linalg.norm(o["bowl"][:2] - o["plate"][:2]))
-        on = xy < 0.045 and o["bowl"][2] > o["plate"][2] - 0.01
+        dz = float(o["bowl"][2] - o["plate"][2])
+        # resting on the plate: not beside it, and not on something lying on the plate
+        on = xy < 0.045 and -0.01 < dz < BOWL_ON_PLATE_MAX_DZ
         upright = bool(R[2, 2] > 0.9)
+        on_plate_items = [  # anything else resting on the plate (extra objects only)
+            n
+            for n in self.extra_names
+            if np.linalg.norm(self.body_xyz(n)[:2] - o["plate"][:2]) < 0.08
+            and self.body_xyz(n)[2] < o["plate"][2] + 0.12
+        ]
         return {
             "bowl_to_plate_xy_m": round(xy, 4),
+            "bowl_above_plate_m": round(dz, 4),
             "on_plate": bool(on),
             "upright": upright,
             "released": not self.grasped,
-            "success": bool(on and upright and not self.grasped),
+            "plate_clear": not on_plate_items,
+            "success": bool(on and upright and not self.grasped and not on_plate_items),
         }
 
     def images(self) -> dict[str, np.ndarray]:

@@ -928,7 +928,15 @@ function logLine(e) {
     case "disturbance": return ["warn", `⚡ ${e.live ? "live" : "injected"} ${e.etype} ${e.object || "bowl"}` + (e.live ? "" : ` at policy step ${e.step}`) + (e.x != null ? ` → (${cm(e.x)}, ${cm(e.y)})` : e.dx != null ? ` by (${cm(e.dx)}, ${cm(e.dy)})` : "")];
     case "monitor_alarm": return ["warn", `monitor alarm in ${node}: ${esc(e.message)} (${e.check}, ${e.t_skill_s}s into the skill)`];
     case "monitor_missing": return ["warn", `${node}: monitored, but no model is selected for ${e.impl}`];
-    case "twin_rehearsal": return [e.success ? "ok" : "fail", `twin rehearsal: bowl ${cm(e.bowl_to_plate_xy_m)} from the plate in the twin`];
+    case "recovery_writing": return ["info", `✎ ${node}: asking ${esc(e.model)} for a recovery program (attempt ${e.attempt}) …`];
+    case "generated_code": return [e.error ? "fail" : "info", `✎ ${node}: program ${e.file ? esc(e.file) : "–"} from ${esc(e.model)}` + (e.cached ? " (cached, free)" : ` · ${e.tokens} tokens · $${(e.usd || 0).toFixed(3)}`) + (e.error ? " · " + esc(e.error) : "") + (e.plan ? " — " + esc(e.plan.replace(/\*\*/g, "").slice(0, 160)) : "")];
+    case "program_rejected": return ["fail", `${node}: program rejected by the static check: ${esc(e.errors.join("; "))}`];
+    case "recovery_declined": return ["warn", `${node}: the writer declined (no robot motion): ${esc((e.notes || []).join(" "))}`];
+    case "recovery_skip": return ["warn", `${node}: skipped — ${esc(e.reason)}`];
+    case "generated_run": case "saved_run": return [e.program_error ? "fail" : "ok", `${node}: program ran on the robot` + (e.program_error ? " with an error: " + esc(e.program_error) : "") + ((e.notes || []).length ? " · " + esc(e.notes.join(" ")) : "")];
+    case "recovery_saved": return ["ok", `💾 saved as recovery '${esc(e.recovery)}' (${e.status}): reuse it from the palette (recover · saved)`];
+    case "twin_rehearsal_error": return ["fail", `${node}: twin could not be built or simulated: ${esc(e.error)}`];
+    case "twin_rehearsal": return [e.success ? "ok" : "fail", `twin rehearsal${e.saved ? " of '" + esc(e.saved) + "'" : e.generated ? " of the written program" : ""}: bowl ${cm(e.bowl_to_plate_xy_m)} from the plate in the twin` + (e.plate_clear === false ? ", plate not clear" : "") + (e.upright === false ? ", bowl not upright" : "")];
     case "twin_memory": return ["dim", `plate partly hidden: using the survey's plate pose`];
     case "perception": return ["dim", `${node} reads object poses from the ${e.source}`];
     case "perception_failed": return ["warn", `${node}: ${esc(e.reason)}`];
