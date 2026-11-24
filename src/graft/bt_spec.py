@@ -436,7 +436,8 @@ class TaskLookLeaf(Leaf):
             return
         st = self.ctx.station
         if st.held is None:  # holding something: keep it where it is
-            yield from B.arm_to(st, B.CLEAR_TCP, 0.0, steps=10)
+            look = B.CLEAR_TCP if st.look_tcp is None else st.look_tcp  # pack: low, in front
+            yield from B.arm_to(st, look, 0.0, steps=10)
         names = K.TASK_OBJECTS[ws["task"]]
         est = K.perceive(st, names)
         self.ctx.task_twin = {"station": ws["id"], "task": ws["task"], "objects": est}
@@ -523,7 +524,9 @@ class PickPlaceLeaf(TaskActLeaf):
             "plan", node=self.name, pick=top.round(4).tolist(), place=place.round(4).tolist()
         )
         yield from self.execute(
-            K.pick_place_actions(self.ctx.station, top, place, e["top_z"] - K.TABLE_Z)
+            K.pick_place_actions(
+                self.ctx.station, top, place, e["top_z"] - K.TABLE_Z, low=cont == "tray"
+            )
         )
         self.result = True
 

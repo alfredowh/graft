@@ -426,6 +426,12 @@ def wall_normal_grip(st: Station, bowl: np.ndarray) -> tuple[np.ndarray, np.ndar
     return pad + R @ (PINCH_IN_WRIST - geo["mid"]), R
 
 
+# pack station: one wrist orientation from approach to retreat (fingers 20 deg from straight down,
+# tilted back about the wrist's lateral axis: fingers-down itself is out of reach above the boxes,
+# so a fingers-down command made the IK tilt the hand 5-35 deg and back on every pick); the hand
+# rests low in front of the boxes, where the head camera still sees 97 % of the task points
+PACK_TILT_DEG = 20.0
+PACK_REST_TCP = np.array([0.26, -0.30, 0.04])
 TURN_RAD_S = 0.8  # wrist turn rate for a large orientation change
 BIG_TURN_RAD = math.radians(90)  # larger turns: in place first, planned in joint space
 
@@ -612,8 +618,20 @@ class Station:
     def set_rest(self, task: str | None) -> None:
         """The arm's resting wrist orientation at the home pose for a workstation's task: with
         grip D at the bowl workstation, grip D's orientation for the bowl where it stands now (the
-        hand is already turned for the grasp and never turns in view), else fingers down."""
+        hand is already turned for the grasp and never turns in view); at the pack station a fixed
+        tilted fingers-down orientation held through every pick (PACK_TILT_DEG) and a low resting
+        pose in front of the boxes that also serves the task look; else fingers down at home."""
         self.rest_rot, self.rest_q = self.grasp_rot, None
+        self.rest_tcp, self.look_tcp = HOME_TCP, None
+        if task == "pack_order":
+            from scipy.spatial.transform import Rotation
+
+            tilt = Rotation.from_rotvec(np.radians(PACK_TILT_DEG) * self.grasp_rot[:, 2])
+            R = tilt.as_matrix() @ self.grasp_rot
+            q = self.solve_turn(R, PACK_REST_TCP, seed=self.home_q())
+            if q is not None:
+                self.rest_rot, self.rest_q = R, q
+                self.rest_tcp = self.look_tcp = PACK_REST_TCP
         if task == "bowl_to_plate" and self.grip == "wall_normal" and self.bowl_id is not None:
             grasp, R = wall_normal_grip(self, self.objects()["bowl"])
             q = self.solve_turn(R, HOME_TCP, seed=self.home_q())

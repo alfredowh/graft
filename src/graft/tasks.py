@@ -252,38 +252,46 @@ def _line(station, a, b, closure: float, steps: int):
     from tools.g1 import sim as S
 
     a, b = np.asarray(a, float), np.asarray(b, float)
-    for p, R in station.turn_first(station.grasp_rot, b):  # from grip D: joint-space turn
+    for p, R in station.turn_first(station.rest_rot, b):  # from grip D: joint-space turn
         a = p
         yield np.concatenate([p, S.rot6d(R), [closure]])
-    for k in range(1, steps + 1):
+    for k in range(1, steps + 1):  # the station's resting orientation (Station.set_rest), held
         p = a + (b - a) * _smooth(k / steps)
-        yield np.concatenate([p, S.rot6d(station.grasp_rot), [closure]])
+        yield np.concatenate([p, S.rot6d(station.rest_rot), [closure]])
 
 
 def _hold(station, p, closure: float, steps: int):
     from tools.g1 import sim as S
 
     for _ in range(steps):
-        yield np.concatenate([np.asarray(p, float), S.rot6d(station.grasp_rot), [closure]])
+        yield np.concatenate([np.asarray(p, float), S.rot6d(station.rest_rot), [closure]])
 
 
-def pick_place_actions(station, top: np.ndarray, place: np.ndarray, item_h: float):
+PACK_GRIP_DZ = -0.005  # pack: pinch 5 mm below the box top, fingers on the long sides (carry tilt
+# 30 -> 13 deg for the pudding vs +6 mm; -10 mm brings the fingertips to the table)
+
+
+def pick_place_actions(
+    station, top: np.ndarray, place: np.ndarray, item_h: float, low: bool = False
+):
     """Top pinch of a box at `top` (its top centre), carry, set it down with its bottom at
-    `place` (x, y, floor z)."""
+    `place` (x, y, floor z). low: shorter vertical moves (the tray: its 3.5 cm wall), so the
+    pack station's held wrist orientation stays in reach; the drawer keeps the higher ones."""
+    h = (0.06, 0.07, 0.07, 0.06) if low else (0.08, 0.10, 0.09, 0.08)
     start = station.tcp_pose()[0]
-    grip = top + np.array([0, 0, 0.006])
-    above = top + np.array([0, 0, 0.08])
+    grip = top + np.array([0, 0, PACK_GRIP_DZ if low else 0.006])
+    above = top + np.array([0, 0, h[0]])
     yield from _line(station, start, above, 0.0, 10)
     yield from _line(station, above, grip, 0.0, 6)
     yield from _hold(station, grip, 1.0, 4)
-    lift = grip + np.array([0, 0, 0.10])
+    lift = grip + np.array([0, 0, h[1]])
     yield from _line(station, grip, lift, 1.0, 6)
     down = np.array([place[0], place[1], place[2] + item_h + 0.006 + 0.008])
-    over = down + np.array([0, 0, 0.09])
+    over = down + np.array([0, 0, h[2]])
     yield from _line(station, lift, over, 1.0, 10)
     yield from _line(station, over, down, 1.0, 6)
     yield from _hold(station, down, 0.0, 3)
-    yield from _line(station, down, down + np.array([0, 0, 0.08]), 0.0, 5)
+    yield from _line(station, down, down + np.array([0, 0, h[3]]), 0.0, 5)
 
 
 def drawer_actions(station, handle: np.ndarray, open_: bool):

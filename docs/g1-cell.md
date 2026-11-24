@@ -336,6 +336,20 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
   (seeds 1001 and 1004, stuck at 82°), the turn is solved above the bowl and carried back to
   home. Other workstations (pack, drawer) keep fingers down. On seeds 1000-1004 the
   approach turn is at most 6° and every run succeeds (bowl 0.7-0.8 cm from the plate centre).
+
+  **Pack station hand pose (2026-11-24).** Before, between items the task look raised the open
+  hand to `CLEAR_TCP`. Fingers-down is out of reach there and above the boxes, so the IK tilted
+  the hand 3-35° and back on every pick, and the box tilted with the wrist during the carry.
+  Now:
+  - The pack station holds one orientation from approach to retreat: fingers 20° from straight
+    down (`PACK_TILT_DEG`). It is in reach at every pick and place point (worst 11°).
+  - The hand rests low in front of the boxes (`PACK_REST_TCP`, also the look pose). From there
+    the head camera still sees 97 % of the task points.
+  - Tray moves are shorter (lift 7 cm, which clears the 3.5 cm wall); the drawer keeps the
+    higher moves.
+  - The pinch closes 5 mm below the box top, across the long sides (`PACK_GRIP_DZ`).
+  Job run with grip D, bowl then pack, seed 1000: the fingers stay 16-31° from down against the
+  constant 20° command. The worst carry tilt fell from 30° to 13°. Both items end in the tray.
 - **Escalation can write a recovery:** `ask_human` has three modes (env `escalation`; studio
   card 2): `ask`; `generate`, where Claude writes a recovery without a person; and
   `ask_or_generate`, where the dialog has "Generate a recovery" and generation also starts
