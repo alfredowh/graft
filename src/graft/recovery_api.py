@@ -40,6 +40,14 @@ move(xyz, tilt=(0.0, 0.0, 0.0), steps=12)
     orientation is fingers pointing down, then rotated by tilt = (roll about base x, pitch about
     base y, yaw about base z) in radians; it is interpolated over the move. 10 steps = 1 s.
     Large tilts may not be reachable: the arm then lags its target (check tcp()).
+grip_pose(bowl_origin, at=None) -> {"xyz", "R"}
+    The cell's best bowl grasp for an upright bowl whose base centre is bowl_origin: pinch
+    target and wrist rotation (a top pinch across the wall at the rim point facing the right
+    shoulder, closing axis normal to the wall). Pass it on: move(g["xyz"], R=g["R"]). When you
+    carry the bowl to another place, ask grip_pose(<new bowl origin>) for the rotation there and
+    turn the hand on the way (the bowl only turns about its own vertical axis).
+move(xyz, tilt=..., steps=..., R=None)
+    R (3x3 list, optional) replaces fingers-down + tilt with an explicit wrist rotation.
 close_hand(steps=4), open_hand(steps=4)
     Close or open the hand (pinch). Closing grasps an object if the pinch point is within 2.5 cm
     of one of its grasp features (see below); opening releases it.
@@ -54,6 +62,8 @@ x 0.24-0.46, y -0.34-0.0; keep the pinch point at least 4 mm above the table).
 Grasp features (a grasp assist locks the object to the hand when the closed pinch is near one):
 - bowl: any point of its rim circle (radius 0.047 around the axis, 0.038 from the base along the
   axis), or the centre of its base (the foot) - useful when the bowl is upside down;
+- plate: any point of its edge ring (radius 0.063 around its centre, 0.014 above its base,
+  in the plate's own frame, so also when it is tilted); the hand does collide with the plate;
 - box-like objects: the centre of the top face.
 The hand never collides with the object it is grasping; it does collide with everything else.
 """
@@ -122,11 +132,18 @@ class ProgramRun:
     def _main(self) -> None:
         api = {
             "look": lambda: self._call("look"),
-            "move": lambda xyz, tilt=(0.0, 0.0, 0.0), steps=12: self._call(
-                "move", [float(v) for v in xyz], [float(v) for v in tilt], int(steps)
+            "move": lambda xyz, tilt=(0.0, 0.0, 0.0), steps=12, R=None: self._call(
+                "move",
+                [float(v) for v in xyz],
+                [float(v) for v in tilt],
+                int(steps),
+                None if R is None else [[float(v) for v in row] for row in R],
             ),
-            "close_hand": lambda steps=4: self._call("grip", 1.0, int(steps)),
-            "open_hand": lambda steps=4: self._call("grip", 0.0, int(steps)),
+            "grip_pose": lambda bowl_origin, at=None: self._call(
+                "grip", [float(v) for v in bowl_origin]
+            ),
+            "close_hand": lambda steps=4: self._call("hand", 1.0, int(steps)),
+            "open_hand": lambda steps=4: self._call("hand", 0.0, int(steps)),
             "hold": lambda steps=4: self._call("hold", int(steps)),
             "tcp": lambda: self._call("tcp"),
             "holding": lambda: self._call("holding"),
@@ -186,9 +203,11 @@ def drive(run: ProgramRun, station: S.Station, perceive, on_step=None, max_steps
             continue
         p0, R0 = station.tcp_pose()
         if kind == "move":
-            xyz, tilt, n = args
+            xyz, tilt, n, Rx = args
             target = np.array(xyz)
-            Rt = _tilt_rot(station.grasp_rot, tilt)
+            Rt = np.array(Rx) if Rx is not None else _tilt_rot(station.grasp_rot, tilt)
+            u_, _, vt = np.linalg.svd(Rt)  # nearest rotation (rounded input)
+            Rt = u_ @ vt
             slerp = Slerp([0, 1], Rotation.from_matrix([R0, Rt]))
             n = max(1, min(n, 80))
             for k in range(1, n + 1):
@@ -197,8 +216,11 @@ def drive(run: ProgramRun, station: S.Station, perceive, on_step=None, max_steps
                 step(p0 + (target - p0) * s, slerp([s]).as_matrix()[0], closure)
                 yield
             run.reply(None)
-        elif kind in ("grip", "hold"):
-            if kind == "grip":
+        elif kind == "grip":
+            pinch, R = S.wall_normal_grip(station, np.array(args[0]))
+            run.reply({"xyz": [round(float(v), 4) for v in pinch], "R": np.round(R, 4).tolist()})
+        elif kind in ("hand", "hold"):
+            if kind == "hand":
                 closure, n = args
             else:
                 (n,) = args
@@ -230,7 +252,7 @@ def look_result(state, station: S.Station) -> dict:
     h = station.held
     return {
         "bowl": {
-            "xy": [round(v, 4) for v in b.xy] if vis_b else None,
+            "xy": [round(v, 4) for v in b.xy] if (vis_b or getattr(b, "inferred", False)) else None,
             "top_z": round(b.z, 4) if vis_b else None,
             "upright": bool(vis_b and not b.tipped and not b.upside_down),
             "upside_down": bool(b.upside_down),
@@ -238,11 +260,13 @@ def look_result(state, station: S.Station) -> dict:
             "axis": list(b.axis) if b.axis else None,
             "origin": list(b.origin) if b.origin else None,
             "visible": bool(vis_b),
+            "inferred_under_plate": bool(getattr(b, "inferred", False)),
         },
         "plate": {
             "xy": [round(v, 4) for v in p.xy] if vis_p else None,
             "z": round(p.z, 4) if vis_p else None,
             "visible": bool(vis_p),
+            "lifted": bool(vis_p and p.lifted),
         },
         "others": [
             {k: v for k, v in x.items() if k in ("id", "xy", "top_z", "size_m", "yaw")}

@@ -18,6 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+from scipy.spatial.transform import Rotation, Slerp
 from tools.g1 import sim as S
 
 RIM_R, RIM_DZ = 0.047, 0.038  # LIBERO akita bowl rim radius and height above its origin
@@ -212,7 +213,11 @@ class CodePolicy:
     def _waypoints(self) -> list[tuple[str, np.ndarray, float, int]]:
         st = self.st
         o = self.given or st.objects()
-        grasp = o["bowl"] + np.array([-RIM_R, 0, RIM_DZ])
+        self.R_grip = st.grasp_rot
+        if getattr(st, "grip", "production") == "wall_normal":  # grip D (sim.wall_normal_grip)
+            grasp, self.R_grip = S.wall_normal_grip(st, np.asarray(o["bowl"], float))
+        else:
+            grasp = o["bowl"] + np.array([-RIM_R, 0, RIM_DZ])
         place = o["plate"] + np.array([0, 0, PLACE_CLEAR]) + (grasp - o["bowl"])
         up = np.array([0, 0, 0.10])
         home = S.HOME_TCP
@@ -228,6 +233,23 @@ class CodePolicy:
             ("home", home, 0.0, 0),
         ]
 
+    def _rot(self, phase: str):
+        """(start, end) wrist rotation of a phase: grip D turns into its orientation on the way
+        to the bowl, keeps it until the bowl is released, then turns back for the way home."""
+        down, grip = self.st.grasp_rot, self.R_grip
+        if grip is down:
+            return down, down
+        place = getattr(self, "R_place", grip)
+        if phase == "above_bowl":
+            return down, grip
+        if phase in ("descend", "close", "lift"):
+            return grip, grip
+        if phase == "above_plate":
+            return grip, place
+        if phase == "home":
+            return place, down
+        return place, place
+
     def actions(self):
         st = self.st
         pinch = S.HOME_TCP.copy() if self.start is None else np.asarray(self.start, float).copy()
@@ -240,14 +262,29 @@ class CodePolicy:
                     "bowl"
                 ]  # in-hand offset: known from the grasp (proprioception)
                 held = o["bowl"] - st.to_base(st.data.site_xpos[st.pinch_sid])
+                if self.R_grip is not st.grasp_rot:  # grip D: turn into D's pose at the plate
+                    _, self.R_place = S.wall_normal_grip(st, np.asarray(o["plate"], float))
+                    held = self.R_place @ self.R_grip.T @ held  # a turn about vertical
                 target = o["plate"] + np.array([0, 0, PLACE_CLEAR + 0.10]) - held
                 self.plan[5] = ("lower", target - np.array([0, 0, 0.10]), 1.0, 0)
                 self.plan[6] = ("open", target - np.array([0, 0, 0.10]), 0.0, 5)
             n = max(1, int(np.ceil(np.linalg.norm(target - pinch) / (self.speed / S.CTRL_HZ))))
             start = pinch.copy()
+            R0, R1 = self._rot(phase)
+            if R0 is not R1:  # rotate on the way, at most ~1 rad/s
+                ang = np.linalg.norm(Rotation.from_matrix(R0.T @ R1).as_rotvec())
+                n = max(n, int(np.ceil(ang * S.CTRL_HZ)))
+                slerp = Slerp([0, 1], Rotation.from_matrix([R0, R1]))
             for i in range(1, n + 1):
-                p = start + (target - start) * float(smoothstep(i / n))
-                yield np.concatenate([p, S.rot6d(st.grasp_rot), [c]]), phase
+                u = float(smoothstep(i / n))
+                p = start + (target - start) * u
+                R = R1 if R0 is R1 else slerp([u]).as_matrix()[0]
+                yield np.concatenate([p, S.rot6d(R), [c]]), phase
             pinch = target
-            for _ in range(hold):
-                yield np.concatenate([pinch, S.rot6d(st.grasp_rot), [c]]), phase
+            cmd = pinch
+            for k in range(hold):
+                if phase == "close" and k == 0 and self.R_grip is not st.grasp_rot:
+                    # trim: command past the target by the measured tracking offset (joint
+                    # encoders), so the pads close at the wall (grip D was measured with it)
+                    cmd = pinch + (pinch - st.tcp_pose()[0])
+                yield np.concatenate([cmd, S.rot6d(R1), [c]]), phase

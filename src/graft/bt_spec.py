@@ -591,7 +591,8 @@ class GeneratedRecoveryLeaf(Leaf):
             ctx.log("recovery_skip", node=self.name, reason="no twin: add 'look' first")
             self.result = False
             return
-        if tw.objects["bowl"].points < 30:  # nothing to plan on (and no twin can be built)
+        bowl = tw.objects["bowl"]
+        if bowl.points < 30 and not bowl.inferred:  # nothing to plan on, no twin to build
             ctx.log("recovery_skip", node=self.name, reason="the bowl is not visible")
             self.result = False
             return
@@ -637,7 +638,7 @@ class GeneratedRecoveryLeaf(Leaf):
                 retry = {"code": code, "result": {"static_check_errors": errs}}
                 continue
             try:
-                verdict, run, after = self.rehearse(RA, code)
+                verdict, run, after = rehearse_program(ctx, RA, code)
             except Exception as exc:  # a twin that cannot be built or simulated: not on the robot
                 ctx.log("twin_rehearsal_error", node=self.name, attempt=k, error=repr(exc)[:300])
                 break
@@ -700,6 +701,7 @@ class GeneratedRecoveryLeaf(Leaf):
                 name=f"gen_{r.get('key', 'x')[:8]}",
             )
             ctx.log("recovery_saved", node=self.name, recovery=rid, status="candidate")
+            ctx.last_saved_recovery = rid
 
 
 class SavedRecoveryLeaf(Leaf):
@@ -716,7 +718,8 @@ class SavedRecoveryLeaf(Leaf):
             ctx.log("recovery_skip", node=self.name, reason=str(exc))
             self.result = False
             return
-        if ctx.twin is None or ctx.twin.objects["bowl"].points < 30:
+        b = ctx.twin.objects["bowl"] if ctx.twin is not None else None
+        if b is None or (b.points < 30 and not b.inferred):
             ctx.log("recovery_skip", node=self.name, reason="no twin with a visible bowl")
             self.result = False
             return
@@ -753,9 +756,6 @@ class SavedRecoveryLeaf(Leaf):
         yield from RA.drive(run, ctx.station, perceive, on_step)
         ctx.log("saved_run", node=self.name, recovery=rid, program_error=run.error, notes=run.notes)
         self.result = run.error is None
-
-    def rehearse(self, RA, code: str):
-        return rehearse_program(self.ctx, RA, code)
 
 
 def rehearse_program(ctx, RA, code: str):
@@ -801,6 +801,7 @@ def tried_summary(ctx) -> list[dict]:
 
 
 REHEARSAL_SIZE = (360, 480)  # height, width
+ESCALATION_MODES = ("ask", "generate", "ask_or_generate")
 TWIN_TINT = np.array([0.45, 0.85, 1.0], np.float32)  # cyan: the digital twin, not the robot
 
 
@@ -823,9 +824,11 @@ def twin_frame(st: S.Station, rend: mujoco.Renderer) -> np.ndarray:
 class AskHumanLeaf(Leaf):
     def run(self):
         ctx, hooks = self.ctx, self.ctx.hooks
-        ctx.log("escalate", node=self.name, reason=self.p["question"])
+        ctx.log("escalate", node=self.name, reason=self.p["question"], mode=ctx.escalation)
         answer = None
-        if hooks.interactive:
+        if ctx.escalation == "generate":  # no person: write a recovery straight away
+            answer = "generate"
+        elif hooks.interactive:
             hooks.ask(self.p["question"], float(self.p["timeout_s"]))
             t0 = time.time()
             while time.time() - t0 < float(self.p["timeout_s"]) and not hooks.stop():
@@ -836,7 +839,13 @@ class AskHumanLeaf(Leaf):
                 yield
         else:
             yield
+        if answer is None and ctx.escalation == "ask_or_generate":
+            answer = "generate"  # nobody answered in time
         ctx.log("human_answer", node=self.name, answer=answer or "no answer")
+        if answer == "generate":
+            ok = yield from self.generate()
+            self.result = ok
+            return
         if answer == "placed":
             ws = ctx.ws_here()
             if ws is not None and ws["task"] != "bowl_to_plate":
@@ -845,6 +854,73 @@ class AskHumanLeaf(Leaf):
             else:
                 self.place_by_hand()
         self.result = answer == "placed"
+
+    def generate(self):
+        """Escalation answered with 'generate': look, let Claude write a recovery (rehearsed in
+        the twin first), run it, check. On success the running tree gets the new saved
+        recovery before 'escalate' and the library records it as a new version."""
+        ctx, st = self.ctx, self.ctx.station
+        yield from B.arm_to(st, st.tcp_pose()[0] + np.array([0, 0, 0.06]), 0.0, steps=5)
+        yield from B.arm_to(st, B.CLEAR_TCP, 0.0, steps=10)
+        ctx.twin = B.perceive(ctx, "look")
+        ctx.last_saved_recovery = None
+        node = {
+            "type": "tool",
+            "tool": "generated_recovery",
+            "params": {"model": "claude", "attempts": 2},
+            "name": "escalation: write a recovery",
+        }
+        gen = GeneratedRecoveryLeaf(node, ctx)
+        yield from gen.run()
+        if not gen.result:
+            ctx.log("escalation_generate", node=self.name, ok=False)
+            return False
+        # the check uses the tree's own look (plate memory with the footprint test: a plate
+        # half hidden by the bowl is otherwise estimated 3-4 cm off)
+        look = LookLeaf(
+            {"type": "tool", "tool": "look", "params": {"plate_memory": "footprint"}}, ctx
+        )
+        yield from look.run()
+        chk = CondLeaf({"type": "tool", "tool": "on_top_of", "params": {}}, ctx)
+        ok, detail = chk.check()
+        ctx.log("condition", node="on_top_of(bowl, plate, 0.03)", tool="on_top_of", ok=ok, **detail)
+        rid = getattr(ctx, "last_saved_recovery", None)
+        ctx.log("escalation_generate", node=self.name, ok=bool(ok), recovery=rid)
+        if ok and rid:
+            self.update_tree(rid)
+        return bool(ok)
+
+    def update_tree(self, rid: str) -> None:
+        """Insert the saved recovery before the escalation skill; record a new tree version."""
+        from tools.g1 import tree_library as TL
+
+        ctx = self.ctx
+        spec = TL.clean(ctx.spec)
+        added = False
+        for n in C.walk(spec):
+            kids = n.get("children") or []
+            for i, c in enumerate(kids):
+                if c.get("type") == "skill" and c.get("skill") == "escalate":
+                    if not any(k.get("skill") == f"recover_saved_{rid}" for k in kids):
+                        kids.insert(i, C.saved_skill_node(rid))
+                        added = True
+                    break
+            if added:
+                break
+        if not added:
+            return
+        ver = TL.add_version(
+            ctx.tree_name,
+            spec,
+            reason=f"escalation generated recovery '{rid}' (Claude, rehearsed in the twin, "
+            "checked by the camera); inserted before 'escalate'",
+            author="auto (escalation)",
+            parent=ctx.tree_version,
+            source_run=str(ctx.out),
+            extra={"recovery": rid},
+        )
+        ctx.updated_version = ver
+        ctx.log("tree_updated", node=self.name, tree=ctx.tree_name, version=ver, recovery=rid)
 
     def place_by_hand(self) -> None:
         """Simulated human intervention: the bowl is set onto the plate (logged as such)."""
@@ -893,6 +969,23 @@ class CondLeaf(Leaf):
             return ctx.station.held == p["object"], {"held": ctx.station.held}
         if tid in ("in_container", "drawer_is"):
             return self.task_check()
+        if tid == "scene_nominal":
+            tw = ctx.twin
+            if tw is None:
+                return False, {"reason": "no twin yet: survey or look first"}
+            b, pl = tw.objects["bowl"], tw.objects["plate"]
+            why = []
+            if b.points < 30:
+                why.append("bowl not seen")
+            elif b.tipped or b.upside_down:
+                why.append("bowl upside down" if b.upside_down else "bowl tipped")
+            if pl.points < 30:
+                why.append("plate not seen")
+            elif pl.tipped or pl.lifted:
+                why.append("plate not lying flat on the table")
+            elif any(math.dist(x["xy"], pl.xy) < 0.08 for x in tw.others):
+                why.append("something on the plate")
+            return not why, {"reason": "; ".join(why) or "as expected"}
         o, why = self.twin_obj(p["object"])
         if o is None:
             return False, why
@@ -1020,11 +1113,29 @@ def scene_layout(seed: int, scene: dict | None) -> tuple[S.Layout, list[dict]]:
     if not scene:
         return layout, []
     yaw = scene.get("bowl_yaw_deg")
+    bowl_xy, plate_xy = tuple(map(float, scene["bowl_xy"])), tuple(map(float, scene["plate_xy"]))
+    stack = scene.get("stack")
+    bowl_dz = plate_dz = 0.0
+    plate_quat = None
+    if stack == "plate_on_bowl":  # the plate leans on the bowl: one edge on its rim, one on the
+        # table (a plate centred on this bowl slides off its sloped underside: not a resting state)
+        # start pose from two sweeps: the plate beyond the bowl (+x, away from the robot, so the
+        # arm does not knock it), near edge raised onto the rim; the only pose of 36 that settled
+        # into a lean (~26 deg) with the bowl in place and survived the arm's move to its look
+        # pose. The state is fragile, like a real leaning plate.
+        a = math.radians(35)
+        plate_xy, plate_dz = (bowl_xy[0] + 0.06, bowl_xy[1]), 0.04
+        plate_quat = (math.cos(a / 2), 0.0, -math.sin(a / 2), 0.0)
+    elif stack == "bowl_on_plate":  # the bowl stands (or lies upside down) on the plate
+        bowl_xy, bowl_dz = plate_xy, 0.016
     layout = S.Layout(
-        tuple(map(float, scene["bowl_xy"])),
-        tuple(map(float, scene["plate_xy"])),
+        bowl_xy,
+        plate_xy,
         layout.bowl_yaw if yaw is None else math.radians(float(yaw)),
+        bowl_dz=bowl_dz,
         bowl_pose=scene.get("bowl_pose", "upright"),
+        plate_dz=plate_dz,
+        plate_quat=plate_quat,
     )
     extra = []
     for i, it in enumerate(scene.get("plate_items") or []):  # something left lying on the plate
@@ -1070,6 +1181,17 @@ def run_spec(
     (out / "spec.json").write_text(json.dumps(spec, indent=1), encoding="utf-8")
     (out / "env.json").write_text(json.dumps(env, indent=1), encoding="utf-8")
     (out / "tree.xml").write_text(C.to_btcpp_xml(spec), encoding="utf-8")
+    grip = env.get("grip", "production")
+    if grip not in S.GRIPS:
+        raise ValueError(f"grip must be one of {S.GRIPS}")
+    S.GRIP = grip  # every station built for this run (robot, twins) uses this bowl grasp
+    escalation = env.get("escalation", "ask")
+    if escalation not in ESCALATION_MODES:
+        raise ValueError(f"escalation must be one of {ESCALATION_MODES}")
+    from tools.g1 import tree_library as TL
+
+    tree_name = env.get("tree_name") or "unnamed"
+    tree_version = TL.ensure(tree_name, spec, source_run=str(out))
     seed = int(env.get("seed", 1000))
     scene = env.get("scene") or None
     faults = C.faults_from_env(env)
@@ -1096,6 +1218,8 @@ def run_spec(
     )
     ctx.faults = [{**f, "node": None} for f in faults]
     ctx.obstacles = list((scene or {}).get("obstacles") or [])
+    ctx.spec, ctx.escalation = spec, escalation
+    ctx.tree_name, ctx.tree_version, ctx.updated_version = tree_name, tree_version, None
     from tools.g1.monitor import LiveMonitor
 
     for impl, path in (env.get("monitors") or {}).items():
@@ -1116,6 +1240,10 @@ def run_spec(
         warnings=scene_warns,
         start=ctx.location,
         faults=faults,
+        grip=grip,
+        escalation=escalation,
+        tree={"name": tree_name, "version": tree_version},
+        case=env.get("case"),
     )
     tree = py_trees.trees.BehaviourTree(root)
     nodes = [n for n in root.iterate() if getattr(n, "spec_id", None)]
@@ -1174,7 +1302,25 @@ def run_spec(
         "escalated": any(e["kind"] == "escalate" for e in ctx.events),
         "monitor_alarm": next((e for e in ctx.events if e["kind"] == "monitor_alarm"), None),
     }
+    res["tree"] = {"name": tree_name, "version": tree_version, "updated_to": ctx.updated_version}
     ctx.log("run_end", **res)
+    TL.add_run(
+        tree_name,
+        tree_version,
+        {
+            "run": str(out),
+            "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "scene": env.get("case") or ("edited scene" if scene else f"seed {seed}"),
+            "seed": seed,
+            "faults": len(faults),
+            "grip": grip,
+            "escalation": escalation,
+            "status": status,
+            "truth": bool((res["truth_final"] or {}).get("success")),
+            "escalated": res["escalated"],
+            "updated_to": ctx.updated_version,
+        },
+    )
     (out / "bt_log.json").write_text(
         json.dumps({**res, "seed": seed, "env": env, "timeline": timeline, "events": ctx.events}),
         encoding="utf-8",

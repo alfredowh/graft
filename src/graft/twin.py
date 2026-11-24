@@ -41,6 +41,7 @@ class ObjectEstimate:
     axis: tuple[float, float, float] | None = None
     origin: tuple[float, float, float] | None = None
     upside_down: bool = False
+    inferred: bool = False  # not seen: assumed under the lifted plate (one bowl in the cell)
 
 
 @dataclass
@@ -163,13 +164,28 @@ def estimate(
                 est.xy = (float(origin[0]), float(origin[1]))
         else:
             c = pts[:, :2].mean(0)
+            pz = float(pts[:, 2].mean())
+            # plane fit: the plate's normal (a plate leaning on something is tilted)
+            _, _, vt = np.linalg.svd(pts - pts.mean(0), full_matrices=False)
+            nrm = vt[2] if vt[2][2] > 0 else -vt[2]
             est = ObjectEstimate(
-                name, (float(c[0]), float(c[1])), float(pts[:, 2].mean()), len(pts)
+                name,
+                (float(c[0]), float(c[1])),
+                pz,
+                len(pts),
+                lifted=bool(pz - table_z > 0.03),
+                tipped=bool(nrm[2] < 0.97),  # a flat plate fits within ~5 deg
+                axis=tuple(round(float(v), 3) for v in nrm),
+                origin=tuple(round(float(v), 4) for v in pts.mean(0)),
             )
         est.error_m = round(float(np.linalg.norm(np.array(est.xy) - truth[name][:2])), 4)
         objs[name] = est
         idx = np.linspace(0, len(pts) - 1, min(keep_points, len(pts))).astype(int)
         clouds[name] = pts[idx]
+    b, p = objs.get("bowl"), objs.get("plate")
+    if b is not None and p is not None and b.points < 30 and p.points >= 30 and p.lifted:
+        # the plate rests on something and the bowl is not seen: assume it is under the plate
+        b.xy, b.inferred = p.xy, True
     tcp = tuple(float(v) for v in station.tcp_pose()[0])
     state = TwinState(objs, float(table_z), tcp, bool(station.closure > 0.5), bool(station.grasped))
     state.others = unknown_objects(station, cap, table_z)
@@ -295,11 +311,16 @@ def build_twin(state: TwinState, render: bool = False) -> S.Station:
     """A sim copy of the cell from the estimate: bowl and plate at the estimated poses (the bowl's
     fitted axis when it is not upright), unknown objects as graspable boxes of the measured
     size."""
-    bowl, p = state.objects["bowl"], state.objects["plate"].xy
-    b = bowl.xy
+    bowl, plate = state.objects["bowl"], state.objects["plate"]
+    b, p = bowl.xy, plate.xy
     upright = bowl.axis is None or bowl.axis[2] >= 0.9
     on_plate = math.dist(b, p) < 0.07  # bowl resting on the plate: put it on top, not inside
-    lay = S.Layout(bowl_xy=b, plate_xy=p, bowl_dz=0.012 if on_plate and upright else 0.0)
+    if plate.tipped:  # build it out of the way, set the measured pose after the bowl settled
+        lay = S.Layout(bowl_xy=b, plate_xy=(p[0], p[1] + 0.35))
+    elif plate.lifted and on_plate:  # flat plate lying on the bowl
+        lay = S.Layout(bowl_xy=b, plate_xy=b, plate_dz=S.BOWL_LIP_DZ + 0.004)
+    else:
+        lay = S.Layout(bowl_xy=b, plate_xy=p, bowl_dz=0.012 if on_plate and upright else 0.0)
     extra = []
     for o in state.others:
         sx, sy, sz = (max(v, 0.02) / 2 for v in o["size_m"])
@@ -316,7 +337,29 @@ def build_twin(state: TwinState, render: bool = False) -> S.Station:
             }
         )
     st = S.Station(lay, render=render, extra_objects=extra)
-    if not upright:  # set the fitted orientation and let it settle
+    if plate.tipped and plate.origin is not None:  # a tilted plate: measured centre and normal
+        m, d = st.model, st.data
+        adr = m.jnt_qposadr[m.body("plate").jntadr[0]]
+        q = np.zeros(4)
+        n = np.array(plate.axis)
+        mujoco.mju_mat2Quat(q, _rot_z_to(n).ravel())
+        d.qpos[adr : adr + 3] = st.to_world(np.array(plate.origin) - 0.008 * n)
+        d.qpos[adr + 3 : adr + 7] = q
+        mujoco.mj_forward(m, d)
+        pid, bid = m.body("plate").id, m.body("bowl").id
+        for _ in range(20):  # the estimate can put the plate into the bowl: lift it clear first
+            hit = any(
+                {m.geom_bodyid[d.contact[i].geom1], m.geom_bodyid[d.contact[i].geom2]} == {pid, bid}
+                and d.contact[i].dist < -0.001
+                for i in range(d.ncon)
+            )
+            if not hit:
+                break
+            d.qpos[adr + 2] += 0.002
+            mujoco.mj_forward(m, d)
+        for _ in range(100):
+            st._physics(st.q_target)
+    if not upright and bowl.origin is not None:  # set the fitted orientation, let it settle
         m, d = st.model, st.data
         adr = m.jnt_qposadr[m.body("bowl").jntadr[0]]
         q = np.zeros(4)

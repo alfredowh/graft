@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>G1 Cell Studio</title>
+<script>
+  // theme before first paint: ?theme=light|dark (recording) > saved choice > dark
+  (function () {
+    var t = new URLSearchParams(location.search).get("theme");
+    try { if (t !== "light" && t !== "dark") t = localStorage.getItem("g1studio.theme"); } catch (e) {}
+    document.documentElement.dataset.theme = t === "light" ? "light" : "dark";
+  })();
+</script>
 <link rel="stylesheet" href="/static/studio.css">
 <script src="https://cdn.jsdelivr.net/npm/blockly@10.4.3/blockly.min.js"></script>
 </head>
@@ -12,6 +20,7 @@
   <div class="brand"><span class="logo">◆</span> G1 Cell Studio <span class="sub">task · environment · behavior tree · live</span></div>
   <div class="validity" id="validity">…</div>
   <div class="actions">
+    <button id="btnTheme" class="ghost themeToggle" title="light / dark theme">◐</button>
     <button id="btnOpen" class="ghost" title="Open a saved tree">Open</button>
     <button id="btnSave" class="ghost" title="Save this tree under data/g1_studio/trees">Save</button>
     <button id="btnXml" class="ghost" title="BehaviorTree.CPP v4 XML (opens in Groot2)">Export XML</button>
@@ -54,12 +63,36 @@
         <label class="narrow">bowl yaw ° <input type="number" id="bowlYaw" value="0" step="15" min="-180" max="180"></label>
         <span class="hint" id="scenePos"></span>
       </div>
+      <div class="row">
+        <label title="start states the main program was never developed for (sets the edited scene)">Unexpected state
+          <select id="oddState">
+            <option value="">none</option>
+            <option value="upside_down">bowl upside down (F25)</option>
+            <option value="box_on_plate">box on the plate (F26)</option>
+            <option value="plate_on_bowl">plate leaning on the bowl (E1, F27)</option>
+            <option value="bowl_on_plate_upside">bowl upside down on the plate (E2, F28)</option>
+          </select>
+        </label>
+      </div>
       <ul class="obstacles" id="obstacles"></ul>
       <ul class="sceneMsgs" id="sceneMsgs"></ul>
       <div class="row">
         <label>Robot starts at
           <select id="start"><option value="dock">dock</option><option value="workstation">workstation 1</option></select>
         </label>
+      </div>
+      <div class="row">
+        <label title="bowl grasp of the code programs (data/g1_grasp_orient)">Grip
+          <select id="grip"><option value="production">production (fingers down, near rim)</option><option value="wall_normal">D: wall normal (best in the grip study)</option></select>
+        </label>
+      </div>
+      <div class="row">
+        <label title="what 'ask a person' does when every recovery failed">On escalation
+          <select id="escalation"><option value="ask">ask a person</option><option value="ask_or_generate">ask; no answer → Claude writes a recovery</option><option value="generate">Claude writes a recovery (no person)</option></select>
+        </label>
+      </div>
+      <div class="row">
+        <label title="runs are logged against this name in the tree library; a generated recovery adds a version">Tree name <input id="treeName" value="studio" size="14"></label>
       </div>
       <h4 class="sub">Faults <span class="hint">trigger: step of the first policy block that runs</span></h4>
       <ol class="faults" id="faults"></ol>
@@ -93,6 +126,12 @@
         outcome per tree version (handled / runs). Click a cell to load the case and that tree.</p>
       <div id="fcases"></div>
     </section>
+
+    <section class="card" data-step="6">
+      <h2><span class="num">6</span>Tree library</h2>
+      <p class="hint">Every tree that runs is logged here by name; a new structure is a new version (who, why, diff, runs). Click a version to load it into the editor, then set a scene and faults and run it.</p>
+      <div id="treeLib"></div>
+    </section>
   </aside>
 
   <section class="center">
@@ -117,6 +156,8 @@
     <div class="live">
       <div class="videoBox robotView">
         <img id="vidOverview" src="/video/overview.mjpg" alt="live overview camera">
+        <video id="vidReplay" hidden muted playsinline controls></video>
+        <div class="replayBar" id="replayBar" hidden><span id="replayName"></span><button id="replayClose" class="ghost small">× back to live</button></div>
         <span class="viewTag robot" title="The MuJoCo simulation stands in for the real robot and cell. The tree only sees it through the head camera.">ROBOT · simulated (stands in for the real cell)</span>
         <div class="overlay"><span id="ovTime">t = 0.0 s</span><span id="ovNode"></span></div>
       </div>
@@ -158,6 +199,7 @@
     <div class="dlgBtns">
       <button id="askPlaced" class="run">I fixed it by hand</button>
       <button id="askNo" class="ghost">I can't help</button>
+      <button id="askGen" class="ghost" title="Claude writes a recovery program; it is rehearsed in the twin before the robot moves">✎ Generate a recovery</button>
     </div>
     <p class="hint">"Fixed by hand" finishes the task in the simulation (bowl onto the plate, ordered boxes into the tray, part into the drawer and drawer shut) and is logged as a human intervention.</p>
   </div>

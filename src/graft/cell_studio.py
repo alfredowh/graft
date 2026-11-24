@@ -401,6 +401,18 @@ def make_handler(state: State):
                 return self._json(
                     {"running": state.running, "ask": state.pending_ask, "runs": list_runs()}
                 )
+            if u.path == "/api/tree_library":
+                from tools.g1 import tree_library as TL
+
+                q = parse_qs(u.query)
+                if "name" in q:
+                    try:
+                        ver = int(q["version"][0]) if "version" in q else None
+                        rec = TL.load(q["name"][0], ver)
+                    except (KeyError, ValueError) as exc:
+                        return self._json({"error": str(exc)}, 404)
+                    return self._json({**rec, "runs": TL.runs(q["name"][0])})
+                return self._json({"trees": TL.listing()})
             if u.path == "/api/trees":
                 TREES.mkdir(parents=True, exist_ok=True)
                 return self._json({"trees": sorted(p.stem for p in TREES.glob("*.json"))})
@@ -409,14 +421,17 @@ def make_handler(state: State):
             if u.path.startswith("/runs/"):
                 parts = Path(u.path[6:]).parts
                 name = parts[1] if len(parts) == 2 else ""
-                rehearsal = re.fullmatch(r"rehearsal_\d{2}\.mp4", name)
+                rehearsal = re.fullmatch(r"(rehearsal_\d{2}\.mp4|recovery_\d{2}\.(py|json))", name)
                 if len(parts) == 2 and (
-                    rehearsal or parts[1] in ("run.mp4", "head.mp4", "bt_log.json", "tree.xml")
+                    rehearsal
+                    or name
+                    in ("run.mp4", "head.mp4", "bt_log.json", "tree.xml", "spec.json", "env.json")
                 ):
                     ctype = {
                         "mp4": "video/mp4",
                         "json": "application/json",
                         "xml": "application/xml",
+                        "py": "text/plain; charset=utf-8",
                     }
                     return self._file(RUNS / parts[0] / parts[1], ctype[parts[1].rsplit(".", 1)[1]])
             if u.path in ("/video/overview.mjpg", "/video/head.mjpg"):
@@ -481,6 +496,18 @@ def make_handler(state: State):
             if u.path == "/api/answer":
                 state.answer = body.get("answer")
                 return self._json({"ok": True})
+            if u.path == "/api/tree_library":
+                from tools.g1 import tree_library as TL
+
+                q = parse_qs(u.query)
+                if "name" in q:
+                    try:
+                        ver = int(q["version"][0]) if "version" in q else None
+                        rec = TL.load(q["name"][0], ver)
+                    except (KeyError, ValueError) as exc:
+                        return self._json({"error": str(exc)}, 404)
+                    return self._json({**rec, "runs": TL.runs(q["name"][0])})
+                return self._json({"trees": TL.listing()})
             if u.path == "/api/trees":
                 name = "".join(ch for ch in body.get("name", "") if ch.isalnum() or ch in "-_")
                 if not name:

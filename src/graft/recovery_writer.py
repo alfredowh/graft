@@ -32,7 +32,7 @@ CACHE = ROOT / "cache"
 MAX_USD = float(os.environ.get("G1_CLAUDE_MAX_USD", "5"))
 MAX_TOKENS = int(os.environ.get("G1_CLAUDE_MAX_TOKENS", "300000"))
 
-SYSTEM = f"""You write short recovery programs for a Unitree G1 humanoid robot standing at a
+SYSTEM_TEMPLATE = """You write short recovery programs for a Unitree G1 humanoid robot standing at a
 table (right arm, Dex3 hand). The cell is a MuJoCo simulation that stands in for a real cell; the
 robot only knows what its head camera measured.
 
@@ -40,16 +40,8 @@ Task: the bowl must end upright and resting on the plate, with nothing else on t
 hand open (released). The robot's own program and its built-in recoveries already failed; you see
 why below. Write a program that brings the cell into a state where the task is done.
 
-{API_DOC}
-Reference: how the robot's main program moves an upright bowl onto an empty plate (it works):
-    s = look(); b = s["bowl"]["origin"]; p = s["plate"]["xy"]
-    g = [b[0] - BOWL_RIM_R, b[1], b[2] + BOWL_RIM_DZ]     # near side of the rim
-    move([g[0], g[1], g[2] + 0.10]); move(g, steps=8); close_hand(6)
-    move([g[0], g[1], g[2] + 0.10])
-    d = [p[0] - BOWL_RIM_R, p[1], g[2] + 0.012]           # same offset over the plate centre
-    move([d[0], d[1], d[2] + 0.10]); move(d, steps=8); open_hand(5)
-    move([d[0], d[1], d[2] + 0.10]); move(CLEAR_TCP)
-
+{api_doc}
+{reference}
 Rules:
 - Program only with the API above (plain Python, `math` available, no imports). Keep it under 80
   lines. Call look() whenever you need a fresh estimate (e.g. after changing the scene).
@@ -61,6 +53,36 @@ Rules:
   reach or physically stuck), write a program that only calls note() with the reason and does
   nothing else.
 Answer with a short plan (at most 5 lines), then exactly one ```python code block."""
+
+
+REFERENCE = {
+    "wall_normal": """Reference: how the main program moves an upright bowl onto an empty plate
+(it works, with the cell's grip; b is the bowl's base centre, the bowl stands on the table):
+    s = look(); b = s["bowl"]["origin"]; p = s["plate"]["xy"]
+    g = grip_pose(b)
+    up = lambda q, h=0.10: [q[0], q[1], q[2] + h]
+    move(up(g["xyz"]), R=g["R"], steps=20); move(g["xyz"], R=g["R"], steps=8); close_hand(6)
+    move(up(g["xyz"]), R=g["R"])
+    h = grip_pose([p[0], p[1], b[2] + 0.012])  # the same grip, bowl over the plate centre
+    move(up(h["xyz"]), R=h["R"], steps=20); move(h["xyz"], R=h["R"], steps=8); open_hand(5)
+    move(up(h["xyz"]), R=h["R"]); move(CLEAR_TCP, steps=20)""",
+    "production": """Reference: how the main program moves an upright bowl onto an empty plate
+(it works; b is the bowl's base centre). grip_pose() is not calibrated for this cell's grip:
+    s = look(); b = s["bowl"]["origin"]; p = s["plate"]["xy"]
+    g = [b[0] - BOWL_RIM_R, b[1], b[2] + BOWL_RIM_DZ]     # near side of the rim
+    move([g[0], g[1], g[2] + 0.10]); move(g, steps=8); close_hand(6)
+    move([g[0], g[1], g[2] + 0.10])
+    d = [p[0] - BOWL_RIM_R, p[1], g[2] + 0.012]           # same offset over the plate centre
+    move([d[0], d[1], d[2] + 0.10]); move(d, steps=8); open_hand(5)
+    move([d[0], d[1], d[2] + 0.10]); move(CLEAR_TCP)""",
+}
+
+
+def system_prompt(grip: str) -> str:
+    return SYSTEM_TEMPLATE.format(api_doc=API_DOC, reference=REFERENCE[grip])
+
+
+SYSTEM = system_prompt("production")
 
 
 def spent() -> tuple[float, int]:
@@ -111,8 +133,19 @@ def write(
 ) -> dict:
     """One Claude request (or a cache hit). Returns {code, plan, text, usage, usd, cached,
     request_id, error}. Refuses (error) when the budget is spent."""
+    from tools.g1 import sim as S
+
+    system = system_prompt(S.GRIP)
     messages = build_messages(situation, image_png, retry)
-    body = {"model": MODEL, "system": SYSTEM, "messages": messages}
+    # cache key: the text inputs plus whether an image was attached, not the image bytes (GPU
+    # renders differ in a few pixels between identical runs, which defeated the cache)
+    body = {
+        "model": MODEL,
+        "system": system,
+        "situation": situation,
+        "retry": retry,
+        "image": image_png is not None,
+    }
     key = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:24]
     CACHE.mkdir(parents=True, exist_ok=True)
     hit = CACHE / f"{key}.json"
@@ -136,7 +169,7 @@ def write(
         resp = client.beta.messages.create(
             model=MODEL,
             max_tokens=16000,
-            system=SYSTEM,
+            system=system,
             messages=messages,
             output_config={"effort": "high"},
             betas=["server-side-fallback-2026-07-01"],

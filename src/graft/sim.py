@@ -118,6 +118,8 @@ class Layout:
     # upright | upside_down | on_side (opening towards bowl_side_dir, a base-frame yaw in rad)
     bowl_pose: str = "upright"
     bowl_side_dir: float = math.pi  # on its side: opening faces the robot by default
+    plate_dz: float = 0.0  # extra height (e.g. the plate leaning on the bowl)
+    plate_quat: tuple | None = None  # world orientation (w, x, y, z), None = flat
 
     @staticmethod
     def sample(rng: np.random.Generator) -> Layout:
@@ -249,11 +251,13 @@ def build_scene(
                 el.file = str(LIBERO_ASSETS / asset / el.file)
         pose = layout.bowl_pose if name == "bowl" else "upright"
         quat, dz = bowl_pose_quat(pose, yaw, layout.bowl_side_dir)
+        if name == "plate" and layout.plate_quat is not None:
+            quat = list(layout.plate_quat)
         frame = wb.add_frame(
             pos=[
                 bowl_o[0] + xy[0],
                 bowl_o[1] + xy[1],
-                TABLE_H + 0.003 + dz + (layout.bowl_dz if name == "bowl" else 0.0),
+                TABLE_H + 0.003 + dz + (layout.bowl_dz if name == "bowl" else layout.plate_dz),
             ],
             quat=quat,
         )
@@ -299,9 +303,13 @@ def build_scene(
         if b.name.startswith("right_hand")
         or b.name in ("right_wrist_yaw_link", "right_wrist_pitch_link")
     ]
-    for obj in graspable:
-        for body in hand:
-            spec.add_exclude(bodyname1=body, bodyname2=obj)
+    # the plate can be grasped at its rim (for clearing a stack), but the hand keeps colliding
+    # with it, so runs that never grasp it are unchanged
+    welds = graspable + (["plate"] if bowl_ws else [])
+    for obj in welds:
+        if obj != "plate":
+            for body in hand:
+                spec.add_exclude(bodyname1=body, bodyname2=obj)
         spec.add_equality(
             type=mujoco.mjtEq.mjEQ_WELD,
             name="grasp" if obj == "bowl" else f"grasp_{obj}",
@@ -320,6 +328,10 @@ def build_scene(
 
 
 BOWL_RIM_R, BOWL_RIM_DZ = 0.047, 0.038  # rim circle radius and height above the bowl origin
+PLATE_RIM_R, PLATE_RIM_DZ = 0.063, 0.014  # plate edge ring (mesh radius 0.069, height 0.017)
+BOWL_LIP_DZ = 0.053  # top of the bowl mesh above its origin
+GRIPS = ("production", "wall_normal")
+GRIP = "production"  # bowl grasp of the code programs; set per run (bt_spec.run_spec)
 BOWL_POSES = ("upright", "upside_down", "on_side")
 BOWL_ON_PLATE_MAX_DZ = 0.03  # bowl origin above the plate origin when it rests on the plate
 
@@ -341,6 +353,77 @@ def bowl_pose_quat(pose: str, yaw: float, side_dir: float) -> tuple[list[float],
         mujoco.mju_mulQuat(out, q_tip, qz)
         return out.tolist(), BOWL_RIM_R + 0.008
     raise ValueError(f"bowl pose must be one of {BOWL_POSES}")
+
+
+# ---- grip D ("wall normal"), the best bowl grasp of the orientation study ------------------------
+# data/g1_grasp_orient (2026-11-22): a top pinch across the bowl wall at the rim point facing the
+# right shoulder, thumb outside, closing axis tilted -20 deg so it is normal to the flared wall,
+# pad midpoint 0.044 m above the bowl origin. Captured on 3/3 seeds, about 0.5 mm interpenetration
+# (production grip: 8-9 mm), bowl tilt 0.5 deg when lifted (production: 22 deg), no joint near a
+# limit. With a one-shot correction of the arm's tracking offset before closing ("trim").
+SHOULDER_XY = np.array([0.0, -0.141])  # right shoulder roll link, base frame (measured)
+GRIP_D = {"dz": 0.044, "tilt_deg": -20.0, "closure_ref": 0.9}
+
+
+def _frame(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    a = a / np.linalg.norm(a)
+    b = b - a * (a @ b)
+    b /= np.linalg.norm(b)
+    return np.stack([a, b, np.cross(a, b)], 1)
+
+
+def _axis_rot(axis: np.ndarray, deg: float) -> np.ndarray:
+    R = np.zeros(9)
+    q = np.zeros(4)
+    mujoco.mju_axisAngle2Quat(q, np.asarray(axis, float), math.radians(deg))
+    mujoco.mju_quat2Mat(R, q)
+    return R.reshape(3, 3)
+
+
+def pinch_geometry(st: Station, c: float) -> dict:
+    """Thumb pad, finger pad, their midpoint and the closing axis (thumb -> fingers) in the wrist
+    frame at hand closure c (closest points between the distal thumb and index / middle)."""
+    m = st.model
+    d = mujoco.MjData(m)
+    d.qpos[:] = st.data.qpos
+    for k, j in st.hand_j.items():
+        d.qpos[m.jnt_qposadr[j]] = HAND_OPEN[k] + c * (HAND_CLOSED[k] - HAND_OPEN[k])
+    mujoco.mj_kinematics(m, d)
+    Rw, pw = d.xmat[st.wrist_id].reshape(3, 3), d.xpos[st.wrist_id]
+
+    def coll(body: str) -> int:
+        bid = m.body(body).id
+        return next(g for g in range(m.ngeom) if m.geom_bodyid[g] == bid and m.geom_contype[g])
+
+    th = coll("right_hand_thumb_2_link")
+    tp, fp, ft = [], [], np.zeros(6)
+    for f in ("right_hand_index_1_link", "right_hand_middle_1_link"):
+        mujoco.mj_geomDistance(m, d, th, coll(f), 0.3, ft)
+        tp.append(Rw.T @ (ft[:3] - pw))
+        fp.append(Rw.T @ (ft[3:] - pw))
+    tp, fp = np.mean(tp, 0), np.mean(fp, 0)
+    n = fp - tp
+    return {"mid": (tp + fp) / 2, "n": n / np.linalg.norm(n)}
+
+
+def wall_normal_grip(st: Station, bowl: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Grip D for an upright bowl whose origin is `bowl` (base frame): the pinch-site target to
+    command and the wrist rotation."""
+    if not hasattr(st, "_grip_geo"):
+        st._grip_geo = pinch_geometry(st, GRIP_D["closure_ref"])
+    geo = st._grip_geo
+    u = SHOULDER_XY - bowl[:2]
+    u /= np.linalg.norm(u)
+    pad = np.array(
+        [bowl[0] + BOWL_RIM_R * u[0], bowl[1] + BOWL_RIM_R * u[1], bowl[2] + GRIP_D["dz"]]
+    )
+    inward = np.r_[-u, 0.0]
+    tangent = np.cross([0.0, 0.0, 1.0], inward)
+    T = _axis_rot(tangent, GRIP_D["tilt_deg"])
+    world = _frame(T @ inward, T @ tangent)
+    wrist = _frame(np.asarray(geo["n"]), np.array([0.0, 0.0, 1.0]))
+    R = world @ wrist.T
+    return pad + R @ (PINCH_IN_WRIST - geo["mid"]), R
 
 
 @dataclass
@@ -420,6 +503,7 @@ class Station:
             SHOULDER_ROLL_MAX  # beyond this the upper arm hits the torso (self-collision)
         )
         self.grasp_rot = grasp_rotation(np.array([1.0, 0.0]))  # near-side rim pinch, fingers down
+        self.grip = GRIP
         self.q_target[self.arm_q] = self.home_q()
         self.q_ref = self.q_target[self.arm_q].copy()
         self.data.qpos[self.arm_q] = self.q_target[self.arm_q]
@@ -532,6 +616,19 @@ class Station:
             d.ctrl[self.acts] = tau + d.qfrc_bias[self.act_v]
             mujoco.mj_step(self.model, d)
 
+    def capture_points(self) -> list[np.ndarray]:
+        """Where the grasp assist measures (world): the pinch site; with grip D also the pad
+        midpoint at closure 0.9 (where thumb and fingers meet in that grip, as in the
+        orientation study). Either one near a grasp feature counts."""
+        d = self.data
+        pts = [d.site_xpos[self.pinch_sid]]
+        if self.grip == "wall_normal":
+            if not hasattr(self, "_grip_geo"):
+                self._grip_geo = pinch_geometry(self, GRIP_D["closure_ref"])
+            Rw = d.xmat[self.wrist_id].reshape(3, 3)
+            pts.append(d.xpos[self.wrist_id] + Rw @ self._grip_geo["mid"])
+        return pts
+
     def rim_distance(self) -> float:
         """Pinch point to the bowl rim circle: the nearer of (a) the rim height taken along world
         z, the original assist rule, which the code program assumes and which still catches a
@@ -539,28 +636,42 @@ class Station:
         circle in the bowl's own frame, for a bowl that is tipped or upside down."""
         d = self.data
         R = d.xmat[self.bowl_id].reshape(3, 3)
-        rel = d.site_xpos[self.pinch_sid] - d.xpos[self.bowl_id]
-        world = math.hypot(math.hypot(rel[0], rel[1]) - BOWL_RIM_R, rel[2] - BOWL_RIM_DZ)
-        local = R.T @ rel
-        own = math.hypot(math.hypot(local[0], local[1]) - BOWL_RIM_R, local[2] - BOWL_RIM_DZ)
-        return float(min(world, own))
+        best = np.inf
+        for cp in self.capture_points():
+            rel = cp - d.xpos[self.bowl_id]
+            world = math.hypot(math.hypot(rel[0], rel[1]) - BOWL_RIM_R, rel[2] - BOWL_RIM_DZ)
+            local = R.T @ rel
+            own = math.hypot(math.hypot(local[0], local[1]) - BOWL_RIM_R, local[2] - BOWL_RIM_DZ)
+            best = min(best, world, own)
+        return float(best)
 
     def foot_distance(self) -> float:
         """Pinch point to the centre of the bowl's foot (its base): a grasp feature when the bowl
         lies upside down (the base is then on top)."""
         d = self.data
-        return float(np.linalg.norm(d.site_xpos[self.pinch_sid] - d.xpos[self.bowl_id]))
+        return float(min(np.linalg.norm(cp - d.xpos[self.bowl_id]) for cp in self.capture_points()))
+
+    def plate_rim_distance(self) -> float:
+        """Pinch point to the plate's edge ring (plate frame)."""
+        d = self.data
+        R = d.xmat[self.plate_id].reshape(3, 3)
+        best = np.inf
+        for cp in self.capture_points():
+            local = R.T @ (cp - d.xpos[self.plate_id])
+            r = math.hypot(math.hypot(local[0], local[1]) - PLATE_RIM_R, local[2] - PLATE_RIM_DZ)
+            best = min(best, r)
+        return float(best)
 
     def grasp_distance(self, name: str) -> float:
-        """Pinch point to the object's grasp feature: the bowl rim or foot, else `gp_<name>`."""
+        """Pinch point to the object's grasp feature: the bowl rim or foot, the plate's edge,
+        else `gp_<name>`."""
         if name == "bowl":
             return min(self.rim_distance(), self.foot_distance())
+        if name == "plate":
+            return self.plate_rim_distance()
         d = self.data
-        return float(
-            np.linalg.norm(
-                d.site_xpos[self.pinch_sid] - d.site_xpos[self.model.site(f"gp_{name}").id]
-            )
-        )
+        gp = d.site_xpos[self.model.site(f"gp_{name}").id]
+        return float(min(np.linalg.norm(cp - gp) for cp in self.capture_points()))
 
     def release(self) -> None:
         """Drop whatever the hand holds (weld off)."""
@@ -628,11 +739,12 @@ class Station:
         # resting on the plate: not beside it, and not on something lying on the plate
         on = xy < 0.045 and -0.01 < dz < BOWL_ON_PLATE_MAX_DZ
         upright = bool(R[2, 2] > 0.9)
+        plate_up = bool(self.data.xmat[self.plate_id].reshape(3, 3)[2, 2] > 0.9)
         on_plate_items = [  # anything else resting on the plate (extra objects only)
             n
             for n in self.extra_names
             if np.linalg.norm(self.body_xyz(n)[:2] - o["plate"][:2]) < 0.08
-            and self.body_xyz(n)[2] < o["plate"][2] + 0.12
+            and o["plate"][2] - 0.02 < self.body_xyz(n)[2] < o["plate"][2] + 0.12
         ]
         return {
             "bowl_to_plate_xy_m": round(xy, 4),
@@ -641,7 +753,10 @@ class Station:
             "upright": upright,
             "released": not self.grasped,
             "plate_clear": not on_plate_items,
-            "success": bool(on and upright and not self.grasped and not on_plate_items),
+            "plate_upright": plate_up,
+            "success": bool(
+                on and upright and plate_up and not self.grasped and not on_plate_items
+            ),
         }
 
     def images(self) -> dict[str, np.ndarray]:

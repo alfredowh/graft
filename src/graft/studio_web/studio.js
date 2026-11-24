@@ -157,10 +157,10 @@ function chain(nodes, keepIds) {
   return head;
 }
 
-function specToWorkspace(spec) {
+function specToWorkspace(spec, keepIds = false) {
   const kids = spec.type === "sequence" ? spec.children : [spec];
   const root = { type: "bt_root", x: 24, y: 20, deletable: false, fields: { NAME: spec.name || "tree" } };
-  if (kids.length) root.inputs = { KIDS: { block: chain(kids, false) } };
+  if (kids.length) root.inputs = { KIDS: { block: chain(kids, keepIds) } };
   S.loading = true;
   Blockly.serialization.workspaces.load({ blocks: { languageVersion: 0, blocks: [root] } }, S.ws);
   S.loading = false;
@@ -255,20 +255,49 @@ function toolboxJson() {
   };
 }
 
+// ---------------------------------------------------------------- theme (presentation only)
+function blocklyThemes() {
+  if (S.bthemes) return S.bthemes;
+  const font = { family: "Inter, system-ui, sans-serif", size: 11 };
+  S.bthemes = {
+    dark: Blockly.Theme.defineTheme("g1dark", {
+      name: "g1dark", base: Blockly.Themes.Classic,
+      componentStyles: {
+        workspaceBackgroundColour: "#12151b", toolboxBackgroundColour: "#161a21", toolboxForegroundColour: "#dfe4ec",
+        flyoutBackgroundColour: "#1c212a", flyoutForegroundColour: "#c9d1dc", flyoutOpacity: 0.97,
+        scrollbarColour: "#3a4150", scrollbarOpacity: 0.6, insertionMarkerColour: "#ffffff", insertionMarkerOpacity: 0.3,
+        cursorColour: "#d0d0d0",
+      },
+      fontStyle: font,
+    }),
+    light: Blockly.Theme.defineTheme("g1light", {
+      name: "g1light", base: Blockly.Themes.Classic,
+      componentStyles: {
+        workspaceBackgroundColour: "#f7f9fc", toolboxBackgroundColour: "#ffffff", toolboxForegroundColour: "#1c2430",
+        flyoutBackgroundColour: "#eef1f5", flyoutForegroundColour: "#1c2430", flyoutOpacity: 0.98,
+        scrollbarColour: "#b8c0cc", scrollbarOpacity: 0.7, insertionMarkerColour: "#1c2430", insertionMarkerOpacity: 0.3,
+        cursorColour: "#334155",
+      },
+      fontStyle: font,
+    }),
+  };
+  return S.bthemes;
+}
+function currentTheme() { return document.documentElement.dataset.theme === "light" ? "light" : "dark"; }
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("g1studio.theme", t); } catch (e) {}
+  if (S.ws) S.ws.setTheme(blocklyThemes()[t]);
+  $("#btnTheme").textContent = t === "light" ? "☾" : "☀";
+  $("#btnTheme").title = t === "light" ? "switch to the dark theme" : "switch to the light theme";
+  drawTimeline();
+}
+
 function injectWorkspace() {
-  const theme = Blockly.Theme.defineTheme("g1dark", {
-    name: "g1dark", base: Blockly.Themes.Classic,
-    componentStyles: {
-      workspaceBackgroundColour: "#12151b", toolboxBackgroundColour: "#161a21", toolboxForegroundColour: "#dfe4ec",
-      flyoutBackgroundColour: "#1c212a", flyoutForegroundColour: "#c9d1dc", flyoutOpacity: 0.97,
-      scrollbarColour: "#3a4150", scrollbarOpacity: 0.6, insertionMarkerColour: "#ffffff", insertionMarkerOpacity: 0.3,
-      cursorColour: "#d0d0d0",
-    },
-    fontStyle: { family: "Inter, system-ui, sans-serif", size: 10.5 },
-  });
+  const theme = blocklyThemes()[currentTheme()];
   S.ws = Blockly.inject("blockly", {
     toolbox: toolboxJson(), theme, renderer: "thrasos", media: "https://cdn.jsdelivr.net/npm/blockly@10.4.3/media/", trashcan: true, sounds: false,
-    grid: { spacing: 24, length: 2, colour: "#252b36", snap: true },
+    grid: { spacing: 24, length: 2, colour: "rgba(127, 138, 154, 0.28)", snap: true },
     zoom: { controls: true, wheel: true, startScale: 0.82, maxScale: 2, minScale: 0.35 },
     move: { scrollbars: true, drag: true, wheel: false },
   });
@@ -420,6 +449,9 @@ function readEnv() {
     faults: S.faults.map((f) => ({ ...f })),
     pace: $("#pace")?.value || "realtime",
     hd: !!$("#hd")?.checked,
+    grip: $("#grip")?.value || "production",
+    escalation: $("#escalation")?.value || "ask",
+    tree_name: ($("#treeName")?.value || "studio").trim() || "studio",
     monitors, render: true, record: true,
   };
 }
@@ -569,7 +601,7 @@ async function liveFault(f) {
 }
 
 function bindEnv() {
-  for (const id of ["pace", "hd"]) $("#" + id).addEventListener("change", saveLocal);
+  for (const id of ["pace", "hd", "grip", "escalation", "treeName"]) $("#" + id).addEventListener("change", saveLocal);
   const reseed = () => {  // a new seed resets the edited positions; obstacles stay
     const obs = S.scene ? S.scene.obstacles : [];
     S.scene = null;
@@ -579,6 +611,17 @@ function bindEnv() {
   $("#start").addEventListener("change", () => { refreshLayout(true); saveLocal(); });
   $("#btnDice").onclick = () => { $("#seed").value = 1000 + Math.floor(Math.random() * 1000); reseed(); };
   $("#sceneEdit").addEventListener("change", () => { setSceneOn($("#sceneEdit").checked); sceneChanged(); });
+  $("#oddState").addEventListener("change", () => {  // unexpected start states (scene keys)
+    const v = $("#oddState").value;
+    if (v && !S.sceneOn) setSceneOn(true);
+    if (!S.scene) return;
+    delete S.scene.bowl_pose; delete S.scene.plate_items; delete S.scene.stack;
+    if (v === "upside_down") S.scene.bowl_pose = "upside_down";
+    if (v === "box_on_plate") S.scene.plate_items = [{ size_m: [0.06, 0.045, 0.035] }];
+    if (v === "plate_on_bowl") S.scene.stack = "plate_on_bowl";
+    if (v === "bowl_on_plate_upside") { S.scene.stack = "bowl_on_plate"; S.scene.bowl_pose = "upside_down"; }
+    sceneChanged();
+  });
   $("#btnSceneReset").onclick = () => { S.scene = S.layout ? sceneFromSeed() : null; if (S.scene) S.scene.obstacles = []; setSceneOn(false); sceneChanged(); };
   $("#btnObstacle").onclick = () => {
     if (!S.scene) return;
@@ -879,14 +922,14 @@ function drawTimeline() {
   let h = "";
   const step = T > 120 ? 30 : T > 50 ? 10 : 5;
   for (let t = 0; t <= T; t += step) {
-    h += `<line x1="${X(t)}" x2="${X(t)}" y1="${top - 4}" y2="${H}" stroke="#232935"/><text x="${X(t)}" y="11" fill="#5d6675" font-size="9" text-anchor="middle">${t}s</text>`;
+    h += `<line x1="${X(t)}" x2="${X(t)}" y1="${top - 4}" y2="${H}" style="stroke:var(--tl-grid)"/><text x="${X(t)}" y="11" style="fill:var(--faint)" font-size="9" text-anchor="middle">${t}s</text>`;
   }
   rows.forEach((id, i) => {
     const y = top + i * rowH, kind = S.kinds[id] || "";
     const isSkill = kind.startsWith("skill"), isComp = ["sequence", "fallback", "retry", "inverter"].includes(kind);
     const lab = (S.labels[id] || id).slice(0, 30 - Math.min(12, S.depth[id] || 0));
     const indent = 2 + 9 * Math.max(0, (S.depth[id] || 0) - 1);
-    h += `<text x="${indent}" y="${y + 10}" fill="${isSkill ? "#dfe4ec" : isComp ? "#8d97a7" : "#b8c0cc"}" font-size="10" font-weight="${isSkill ? 600 : 400}">${esc(lab)}</text>`;
+    h += `<text x="${indent}" y="${y + 10}" style="fill:${isSkill ? "var(--text)" : isComp ? "var(--muted)" : "var(--text2)"}" font-size="10" font-weight="${isSkill ? 600 : 400}">${esc(lab)}</text>`;
     for (const sg of S.segs[id] || []) {
       const a = X(sg.a), b = X(sg.b == null ? S.t : sg.b);
       const col = sg.s === "SUCCESS" ? "#16a34a" : sg.s === "FAILURE" ? "#dc2626" : sg.s === "RUNNING" ? "#eab308" : "#475569";
@@ -934,6 +977,8 @@ function logLine(e) {
     case "recovery_declined": return ["warn", `${node}: the writer declined (no robot motion): ${esc((e.notes || []).join(" "))}`];
     case "recovery_skip": return ["warn", `${node}: skipped — ${esc(e.reason)}`];
     case "generated_run": case "saved_run": return [e.program_error ? "fail" : "ok", `${node}: program ran on the robot` + (e.program_error ? " with an error: " + esc(e.program_error) : "") + ((e.notes || []).length ? " · " + esc(e.notes.join(" ")) : "")];
+    case "escalation_generate": return [e.ok ? "ok" : "fail", `${node}: escalation → written recovery ${e.ok ? "fixed it" + (e.recovery ? " (saved as '" + esc(e.recovery) + "')" : "") : "did not fix it"}`];
+    case "tree_updated": return ["ok", `🌳 tree '${esc(e.tree)}' updated to v${e.version}: recovery '${esc(e.recovery)}' inserted before 'escalate' (see Tree library)`];
     case "recovery_saved": return ["ok", `💾 saved as recovery '${esc(e.recovery)}' (${e.status}): reuse it from the palette (recover · saved)`];
     case "twin_rehearsal_error": return ["fail", `${node}: twin could not be built or simulated: ${esc(e.error)}`];
     case "twin_rehearsal": return [e.success ? "ok" : "fail", `twin rehearsal${e.saved ? " of '" + esc(e.saved) + "'" : e.generated ? " of the written program" : ""}: bowl ${cm(e.bowl_to_plate_xy_m)} from the plate in the twin` + (e.plate_clear === false ? ", plate not clear" : "") + (e.upright === false ? ", bowl not upright" : "")];
@@ -976,6 +1021,7 @@ function onEvent(e) {
     drawTwin();
     S.marks.push({ t: e.t, c: "#60a5fa", label: "twin" });
   }
+  if (e.kind === "tree_updated" && !S.replay) { banner(`Tree '${e.tree}' is now v${e.version} with the new recovery '${e.recovery}' (Tree library, card 6).`); loadTreeLib(); }
   if (e.kind === "twin_rehearsal") {
     S.marks.push({ t: e.t, c: "#22d3ee", label: "rehearsal" });
     if (e.video && S.runName) {
@@ -1070,7 +1116,7 @@ function connectSSE() {
     else if (msg.type === "ask") showAsk(msg);
     else if (msg.type === "answered") hideAsk();
     else if (msg.type === "run_end") {
-      setRunning(false, msg.status); hideAsk(); showResult(msg); S.ws.highlightBlock(null); drawTimeline(); refreshRuns();
+      setRunning(false, msg.status); hideAsk(); showResult(msg); S.ws.highlightBlock(null); drawTimeline(); refreshRuns(); loadTreeLib();
     } else if (msg.type === "run_error") {
       setRunning(false, "ERROR"); hideAsk();
       $("#result").innerHTML = `<h3>Result</h3><p class="bad">Run failed: ${esc(msg.error)}</p>`;
@@ -1111,8 +1157,79 @@ async function refreshRuns() {
   const st = await (await fetch("/api/state")).json();
   $("#runs").innerHTML = st.runs.map((r) => `<li><span class="${r.truth ? "ok" : r.truth === false ? "bad" : ""}">${r.truth ? "●" : r.truth === false ? "●" : "○"}</span>
     <span class="n" title="${esc(r.run)}">${esc(r.run)}</span><span>${r.status ?? ""}</span>
-    ${r.video ? `<a href="/runs/${encodeURIComponent(r.run)}/run.mp4" target="_blank">video</a>` : ""}</li>`).join("") || '<li class="hint">no runs yet</li>';
+    ${r.video ? `<a href="#" data-replay="${esc(r.run)}" title="replay: tree, log, timeline and twin rehearsals in sync with the video">replay</a>` : ""}</li>`).join("") || '<li class="hint">no runs yet</li>';
+  $("#runs").querySelectorAll("a[data-replay]").forEach((a) => a.onclick = (ev) => { ev.preventDefault(); replayRun(a.dataset.replay); });
   return st;
+}
+
+// ---------------------------------------------------------------- replay of a logged run
+// run.mp4 holds one frame per 0.1 s robot step at 20 fps (2x speed): robot time = 2 x video time.
+// Events and tree states are fed in robot-time order as the video plays; twin rehearsals and
+// written programs happen at one instant of robot time (the robot waits while they run).
+async function replayRun(name) {
+  if (S.running) return banner("Stop the run before replaying.");
+  stopReplay();
+  const base = `/runs/${encodeURIComponent(name)}/`;
+  let log, spec;
+  try {
+    log = await (await fetch(base + "bt_log.json")).json();
+    spec = await (await fetch(base + "spec.json")).json();
+  } catch (e) { return banner("Replay: run files missing (" + e + ")"); }
+  S.runName = name; S.runSpec = spec;
+  specToWorkspace(spec, true);
+  labelsFrom(spec); resetLive(false);
+  S.twin = null; drawTwin();
+  $("#twinView").hidden = true; $("#vidTwin").removeAttribute("src");
+  $("#result").innerHTML = `<h3>Result</h3><p class="hint">Replaying ${esc(name)} …</p>`;
+  const items = [...(log.timeline || []).map((r) => ({ t: r.t, row: r })), ...(log.events || []).map((e) => ({ t: e.t, ev: e }))];
+  items.sort((a, b) => a.t - b.t);
+  const v = $("#vidReplay");
+  v.src = base + "run.mp4"; v.hidden = false; $("#vidOverview").hidden = true;
+  $("#replayBar").hidden = false; $("#replayName").textContent = "replay · " + name;
+  let k = 0;
+  S.replay = { items, log, timer: null };
+  const feed = () => {
+    const t = v.ended ? Infinity : v.currentTime * 2;
+    while (k < items.length && items[k].t <= t + 1e-6) {
+      const it = items[k++];
+      if (it.row) applyStatus(it.row); else { const e = { ...it.ev }; if ("type" in e) { e.etype = e.type; delete e.type; } onEvent(e); }
+    }
+    if (k >= items.length) { showResult({ ...log, run: name }); drawTimeline(); clearInterval(S.replay.timer); }
+  };
+  S.replay.timer = setInterval(feed, 100);
+  v.play().catch(() => {});
+}
+function stopReplay() {
+  if (S.replay) clearInterval(S.replay.timer);
+  S.replay = null;
+  const v = $("#vidReplay"); v.pause(); v.removeAttribute("src"); v.hidden = true;
+  $("#vidOverview").hidden = false; $("#replayBar").hidden = true;
+}
+
+// ---------------------------------------------------------------- tree library (versions)
+async function loadTreeLib() {
+  try { S.lib = await (await fetch("/api/tree_library")).json(); } catch (e) { S.lib = null; }
+  renderTreeLib();
+}
+function renderTreeLib() {
+  const el = $("#treeLib");
+  if (!S.lib || !S.lib.trees.length) { el.innerHTML = '<p class="hint">no trees logged yet: every run adds its tree here</p>'; return; }
+  el.className = "treeLib";
+  el.innerHTML = S.lib.trees.map((t) => `<div class="tree"><b>${esc(t.name)}</b> <span class="hint">${t.versions.length} version(s)</span>
+    <ol>${t.versions.slice().reverse().map((v) => `<li><button class="ghost small" data-tree="${esc(t.name)}" data-ver="${v.version}" title="load this version into the editor">v${v.version}</button>
+      <span class="${v.author.startsWith("auto") ? "auto" : ""}">${esc(v.author)}</span> · ${esc(v.created.replace("T", " "))} · ${v.runs} run(s), ${v.done} done
+      <div class="hint">${esc(v.reason)}</div>
+      ${v.parent ? `<div class="diff">${v.diff.map((d) => `<span class="${d[0] === "+" ? "add" : "del"}">${esc(d)}</span>`).join("\n")}</div>` : ""}</li>`).join("")}</ol></div>`).join("");
+  el.querySelectorAll("button[data-tree]").forEach((b) => b.onclick = () => loadLibTree(b.dataset.tree, +b.dataset.ver));
+}
+async function loadLibTree(name, ver) {
+  if (S.running) return banner("Stop the run before loading a tree.");
+  const r = await (await fetch(`/api/tree_library?name=${encodeURIComponent(name)}&version=${ver}`)).json();
+  if (r.error) return banner(r.error);
+  specToWorkspace(r.spec);
+  $("#treeName").value = name;
+  saveLocal();
+  banner(`Loaded tree ${name} v${ver} (${r.author}: ${r.reason}). Set the scene and faults, then Run live; the run is logged against this tree.`);
 }
 function download(name, text, type) {
   const a = document.createElement("a");
@@ -1151,6 +1268,10 @@ function bindHeader() {
   $("#openClose").onclick = () => { $("#openModal").hidden = true; };
   $("#askPlaced").onclick = () => { post("/api/answer", { answer: "placed" }); hideAsk(); };
   $("#askNo").onclick = () => { post("/api/answer", { answer: "give_up" }); hideAsk(); };
+  $("#btnTheme").onclick = () => setTheme(currentTheme() === "light" ? "dark" : "light");
+  setTheme(currentTheme());
+  $("#askGen").onclick = () => { post("/api/answer", { answer: "generate" }); hideAsk(); };
+  $("#replayClose").onclick = stopReplay;
   window.addEventListener("resize", scheduleTimeline);
 }
 
@@ -1198,6 +1319,9 @@ function loadCase(id, tree) {
   S.faults = c.faults.map((f) => ({ ...f }));
   S.scene = c.scene ? JSON.parse(JSON.stringify(c.scene)) : null;
   if (S.scene) S.scene.obstacles = S.scene.obstacles || [];
+  const sc = c.scene || {};
+  $("#oddState").value = sc.stack === "bowl_on_plate" ? "bowl_on_plate_upside" : sc.stack === "plate_on_bowl" ? "plate_on_bowl"
+    : sc.plate_items ? "box_on_plate" : sc.bowl_pose === "upside_down" ? "upside_down" : "";
   setSceneOn(!!c.scene);
   renderFaults();
   if (tree && S.fc.trees[tree]) specToWorkspace(S.fc.trees[tree].spec);
@@ -1227,6 +1351,9 @@ async function init() {
     if (e.disturb?.type === "bump") S.faults.unshift({ type: "push", object: "bowl", at: e.disturb.at ?? 6, dx: e.disturb.dx ?? 0.045, dy: e.disturb.dy ?? 0 });
     if (e.scene) { S.scene = e.scene; S.scene.obstacles = S.scene.obstacles || []; }
     $("#pace").value = e.pace || "realtime"; $("#hd").checked = !!e.hd;
+    if (e.grip) $("#grip").value = e.grip;
+    if (e.escalation) $("#escalation").value = e.escalation;
+    if (e.tree_name) $("#treeName").value = e.tree_name;
     S.sceneOn = !!e.scene;
   }
   setSceneOn(S.sceneOn);
@@ -1239,6 +1366,7 @@ async function init() {
   if (!restored) buildFromTask(); else onTreeChanged();
   connectSSE();
   loadFailureCases();
+  loadTreeLib();
   const st = await refreshRuns();
   await refreshLayout(!st.running);
   if (st.running) setRunning(true);

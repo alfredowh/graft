@@ -249,6 +249,15 @@ TOOLS: list[dict] = [
         "doc": "Not tipped over (twin point spread).",
     },
     {
+        "id": "scene_nominal",
+        "kind": "condition",
+        "label": "scene as expected",
+        "params": [],
+        "doc": "Precondition from the latest twin: bowl seen and upright, plate seen, flat and not "
+        "lifted, nothing else on the plate. A main program run on another state can make it "
+        "worse (F28: the bowl knocked off the plate), so the tree goes to recoveries instead.",
+    },
+    {
         "id": "in_region",
         "kind": "condition",
         "label": "is inside",
@@ -633,8 +642,11 @@ def check_scene(scene: dict | None) -> tuple[list[str], list[str]]:
             errs.append(f"scene: {name} must be on the table area {TABLE_AREA}")
             continue
         pos[name] = xy
+    stack = scene.get("stack")
+    if stack not in (None, "plate_on_bowl", "bowl_on_plate"):
+        errs.append("scene: stack must be plate_on_bowl or bowl_on_plate")
     if len(pos) == 2:
-        if math.dist(pos["bowl"], pos["plate"]) < 0.10:
+        if math.dist(pos["bowl"], pos["plate"]) < 0.10 and not stack:
             errs.append("scene: bowl and plate overlap (centres < 10 cm apart)")
         for name, xy in pos.items():
             if not _in(REGIONS["reach_map"], xy):
@@ -665,7 +677,7 @@ def check_scene(scene: dict | None) -> tuple[list[str], list[str]]:
         sz = it.get("size_m")
         if not (isinstance(sz, list) and len(sz) == 3 and all(0.02 <= v <= 0.08 for v in sz)):
             errs.append(f"plate item {i + 1}: size_m must be 3 values of 0.02-0.08 m")
-    if scene.get("bowl_pose", "upright") != "upright" or items:
+    if scene.get("bowl_pose", "upright") != "upright" or items or stack:
         warns.append("the main program assumes an upright bowl and an empty plate")
     if scene.get("obstacles"):
         warns.append("obstacles are not in the camera twin: a twin rehearsal ignores them")

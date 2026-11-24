@@ -178,6 +178,28 @@ CASES += [
         "scene": {**_BASE, "plate_items": [{"size_m": [0.06, 0.045, 0.035]}]},
         "faults": [],
     },
+    {
+        "id": "F27",
+        "mode": "plate leaning on the bowl (E1)",
+        "cause": "plate leaning on the bowl: near edge on the rim, far edge on the table (scene)",
+        "effect": "the bowl is hidden; the program grips the plate edge or knocks the stack",
+        "detect": "look: plate lifted, bowl not visible (assumed under the plate)",
+        "react": "new code: lift the plate off, set it down, then place the bowl; else ask",
+        "origin": "designed (user request: extreme but possible states)",
+        "scene": {**_BASE, "stack": "plate_on_bowl"},
+        "faults": [],
+    },
+    {
+        "id": "F28",
+        "mode": "bowl upside down on the plate (E2)",
+        "cause": "bowl turned over, lying on the plate (scene)",
+        "effect": "looks almost done; a 'bowl near plate' check alone would pass",
+        "detect": "look: bowl axis points down (upside_down)",
+        "react": "new code: lift the bowl, turn it over, set it down upright; else ask",
+        "origin": "designed (user request: extreme but possible states)",
+        "scene": {**_BASE, "stack": "bowl_on_plate", "bowl_pose": "upside_down"},
+        "faults": [],
+    },
 ]
 
 # ---- pack an order and load a drawer (tools/g1/tasks.py). A pick-and-place block approaches for
@@ -433,6 +455,13 @@ TREES: dict[str, dict] = {
         "vla": True,
         "task": "bowl_to_plate",
     },
+    "code_twin": {
+        "label": "code + twin recovery + ask (no blind reset: the reset knocked the bowl off the "
+        "table in F26 runs)",
+        "spec": _with_look(C.deliver_tree("code", ["twin_code"]), "footprint"),
+        "vla": False,
+        "task": "bowl_to_plate",
+    },
     "code_gen": {
         "label": "code + twin + reset + Claude-written recovery (paid API)",
         "spec": _with_look(C.TEMPLATES["deliver_code_gen"]["spec"], "footprint"),
@@ -505,6 +534,7 @@ def env_for(case: dict, seed: int) -> dict:
     }
     if "task" in case:
         env["cell"] = task_cell(case["task"])
+    env["case"] = case["id"]
     return env
 
 

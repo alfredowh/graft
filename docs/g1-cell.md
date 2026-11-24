@@ -295,6 +295,63 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
     grasp in the bowl's own frame missed a bowl tilted on the plate edge; the assist now takes
     the nearer of the old and the new rim measure. The fitted base centre replaced the rim centre
     for tipped bowls; it is now used only for an upside-down bowl.
+- **Grip D ("wall normal"), from the grip study** (`data/g1_grasp_orient`, 2026-11-22): a top
+  pinch across the bowl wall at the rim point facing the right shoulder, thumb outside, closing
+  axis tilted −20° to be normal to the flared wall. It is selectable per run (`grip`:
+  production | wall_normal; studio card 2). Over the plate the hand turns about vertical into
+  D's pose for the plate position (the arm cannot hold the bowl-side pose near the body midline).
+  Before closing, a one-shot trim corrects the tracking offset. With grip D the grasp assist
+  measures at the pad midpoint as well as at the pinch site. Scripted check, nominal
+  bowl-to-plate on layouts 1000-1002:
+
+  | | captured at | max bowl tilt while carried | bowl lands from plate centre |
+  |---|---|---|---|
+  | production grip | 14-15 mm | 25-30° | 1.7-3.0 cm |
+  | grip D | 19-21 mm | < 1° | 0.6-0.8 cm |
+
+  Grip D is not run on the catalog yet, so the catalog results above are all production grip.
+- **Escalation can write a recovery:** `ask_human` has three modes (env `escalation`; studio
+  card 2): `ask`; `generate`, where Claude writes a recovery without a person; and
+  `ask_or_generate`, where the dialog has "Generate a recovery" and generation also starts
+  when nobody answers. The written program is rehearsed in the twin and, if it succeeds there,
+  run on the robot, then checked with the tree's own look. On success it is saved, and the
+  running tree gets "recover · saved: <id>" before `escalate`. The library records this as a
+  new tree version (author `auto (escalation)`).
+- **Behavior tree library with versions** (`tools/g1/tree_library.py`,
+  `data/g1_studio/tree_library/<name>/`). Every run logs its tree by name (env `tree_name`;
+  studio "Tree name"). A new structure becomes a new version with parent, author, reason,
+  diff and source run, and every run is logged against its version. `tools.g1.run_tree` runs a
+  library tree on cases, always on the latest version. Studio card 6 lists versions and loads
+  one into the editor. Logged runs have a **replay** (tree states, log, timeline and twin
+  rehearsals in sync with the run video). Card 2's "Unexpected state" sets the new scenes.
+- **New scenes:** E1, a plate leaning on the bowl (F27). A plate centred on this bowl slides off
+  its sloped underside, so the leaning pose comes from two sweeps; only 1 of 36 start poses
+  settles and survives the arm's move. E2, the bowl upside down on the plate (F28). The twin
+  fits a plate plane (tilt) and builds a tilted plate, lifted clear of the bowl. The plate's
+  edge can be grasped (the hand keeps colliding with it, so other runs are unchanged).
+- **Run `bowl_cell_twin`** (grip D, escalation `generate`, one run per case, seed-1000 scenes;
+  `uv run python -m tools.g1.tree_library history bowl_cell_twin`):
+
+  | Tree | F26 box on plate | F25 bowl upside down | E1 plate leaning | E2 bowl upside down on plate |
+  |---|---|---|---|---|
+  | v1: code + twin recovery + ask | written programs failed in the twin | flips failed in the twin | declined: plate pushed out of reach | main program knocked the bowl to the floor; nothing to write for |
+  | v2: + "scene as expected" before the main program | **done**: written program rehearsed, run, checked → v3 | flips failed in the twin (bowl left alone) | twin recovery passed in the twin, pushed the plate on the robot | flips failed in the twin (bowl left on the plate) |
+  | v3: + saved recovery from the F26 escalation | **done** with escalation `ask`, no model call (`20261124-043248_bowl_cell_twin_v3_F26_s1000`) | – | – | – |
+
+  - v2 was a developer edit after the v1 runs. In F28, F26 and F27 a program run on a state it
+    was not made for (the main program, earlier also the blind reset) made the scene worse
+    before anything could help. The precondition sends such scenes straight to the rehearsed
+    recoveries and the escalation.
+  - F26 on v2: the first run was done by truth (0.5 cm) but rejected by the escalation's own
+    check (3.5 cm, a raw camera estimate of the half-hidden plate). With the tree's look (plate
+    memory, footprint test) the rerun passed at 0.4 cm. The library added v3 with
+    "recover · saved: gen_56fe37c1" (the program came from the cache, $0).
+  - E1 on v2 shows the twin-reality gap: the twin's leaning plate was close enough for the
+    rehearsal to pass, but on the robot the same program pushed and tipped the plate.
+  - Upside-down bowls (F25, E2): every flip Claude wrote failed in the twin, so the robot never
+    ran one. The limit is the arm's wrist reach; the plan was not the problem.
+  - Claude cost for this whole session: $3.21 in data/g1_studio/claude/ledger.jsonl (all
+    G1 runs: F25/F26 tests, both tree rounds). Each written program cost $0.03-0.30.
 - **Same runtime as the evaluation:** the leaves reuse `tools/g1/bt.py`; the default trees from the
   quick builder are the deployment-matrix trees. Parity check: `deliver_code` with slip@30 on
   seed 1000 gives the same outcome as `tools.g1.bt` (SUCCESS, 56.2 s robot time, bowl 1.74 cm
