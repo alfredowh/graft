@@ -252,6 +252,9 @@ def _line(station, a, b, closure: float, steps: int):
     from tools.g1 import sim as S
 
     a, b = np.asarray(a, float), np.asarray(b, float)
+    for p, R in station.turn_first(station.grasp_rot, b):  # from grip D: joint-space turn
+        a = p
+        yield np.concatenate([p, S.rot6d(R), [closure]])
     for k in range(1, steps + 1):
         p = a + (b - a) * _smooth(k / steps)
         yield np.concatenate([p, S.rot6d(station.grasp_rot), [closure]])

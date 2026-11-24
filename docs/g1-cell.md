@@ -310,6 +310,23 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
   | grip D | 19-21 mm | < 1° | 0.6-0.8 cm |
 
   Grip D is not run on the catalog yet, so the catalog results above are all production grip.
+
+  **Arm motion with grip D (2026-11-24).** Grip D is about 172° from the fingers-down home
+  orientation. A Cartesian slerp over that angle passes through wrist orientations the arm cannot
+  reach. The per-step IK fell up to 70° behind and then snapped the wrist round by about 80° in
+  one step, so the hand spun while the arm travelled. Now:
+  - The hand first goes home, then turns to grip D in place along a joint-space path, then
+    travels with the orientation fixed. The end configuration is solved offline, and the
+    interpolated joints are replayed as IK hints.
+  - The way home is a joint-space move to the known home arm.
+  - Other large turns plan the turn and the travel together in joint space. These are the reset
+    and task moves, and recovery-program moves (a turn in place close to the body leaves the arm
+    unable to stretch out).
+  - The carry's small yaw toward the plate stays a slerp along the way.
+
+  `tools.g1.motion_check` measures this. On seeds 1000-1005 the hand turn equals the needed
+  turn, the lag is at most 4°, and every run still succeeds (bowl 0.7-0.8 cm from the plate
+  centre). The production grip makes no large turn, so its motion is unchanged.
 - **Escalation can write a recovery:** `ask_human` has three modes (env `escalation`; studio
   card 2): `ask`; `generate`, where Claude writes a recovery without a person; and
   `ask_or_generate`, where the dialog has "Generate a recovery" and generation also starts

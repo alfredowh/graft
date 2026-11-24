@@ -426,6 +426,14 @@ def wall_normal_grip(st: Station, bowl: np.ndarray) -> tuple[np.ndarray, np.ndar
     return pad + R @ (PINCH_IN_WRIST - geo["mid"]), R
 
 
+TURN_RAD_S = 0.8  # wrist turn rate for a large orientation change
+BIG_TURN_RAD = math.radians(90)  # larger turns: in place first, planned in joint space
+
+
+def _hint_key(pose9: np.ndarray) -> bytes:
+    return np.round(np.asarray(pose9, float), 6).tobytes()
+
+
 @dataclass
 class StepInfo:
     grasped: bool
@@ -598,6 +606,90 @@ class Station:
     def home_action(self) -> np.ndarray:
         return np.concatenate([HOME_TCP, rot6d(self.grasp_rot), [0.0]])
 
+    def fk(self, q_arm: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """TCP position (base frame) and wrist rotation for right-arm joints (robot not moved)."""
+        d = self.ik_data
+        d.qpos[:] = self.data.qpos
+        d.qpos[self.arm_q] = q_arm
+        mujoco.mj_kinematics(self.model, d)
+        return self.to_base(d.site_xpos[self.pinch_sid]), d.xmat[self.wrist_id].reshape(3, 3).copy()
+
+    def turn_first(
+        self, R: np.ndarray, p_to: np.ndarray | None = None
+    ) -> list[tuple[np.ndarray, np.ndarray]]:
+        """Poses for a large wrist turn to R (e.g. between grip D and fingers down) along a
+        joint-space path: to R at p_to together with the travel when p_to is given (a turn in
+        place near the body can leave the arm unable to stretch out), else in place. [] for a
+        small turn or when no clean solution is found; the caller then moves as before."""
+        from scipy.spatial.transform import Rotation
+
+        p0, R0 = self.fk(self.q_target[self.arm_q])
+        ang = float(np.linalg.norm(Rotation.from_matrix(R0.T @ R).as_rotvec()))
+        if ang <= BIG_TURN_RAD:
+            return []
+        steps = ang / TURN_RAD_S * CTRL_HZ
+        q1 = None
+        if p_to is not None:
+            q1 = self.solve_turn(R, p_to)
+            if q1 is None:  # from the home arm instead (e.g. back to fingers down)
+                q1 = self.solve_turn(R, p_to, seed=self.home_q())
+            steps = max(steps, np.linalg.norm(np.asarray(p_to) - p0) / 0.12 * CTRL_HZ)
+        if q1 is None:
+            q1 = self.solve_turn(R)
+        return [] if q1 is None else self.joint_path(q1, int(np.ceil(steps)))
+
+    def solve_turn(
+        self, R: np.ndarray, p_to: np.ndarray | None = None, seed: np.ndarray | None = None
+    ) -> np.ndarray | None:
+        """Right-arm joints for the hand at rotation R and TCP position p_to (default: where it
+        is now), or None when no clean solution is found.
+
+        Solved offline (robot not moved) by IK continuation along the slerp (and the straight
+        line to p_to) from the current arm target (or from `seed` joints), the null-space pull
+        anchored to the start arm, then checked."""
+        from scipy.spatial.transform import Rotation, Slerp
+
+        keep, keep_ref = self.q_target.copy(), self.q_ref
+        q0 = keep[self.arm_q].copy() if seed is None else np.asarray(seed, float).copy()
+        self.q_target[self.arm_q] = q0
+        self.q_ref = q0  # null-space pull: stay near the start arm, not the home one
+        p0, R0 = self.fk(q0)
+        p = self.fk(keep[self.arm_q])[0] if p_to is None else np.asarray(p_to, float)
+        slerp = Slerp([0, 1], Rotation.from_matrix([R0, R]))
+        for i in range(1, 41):
+            pi = p0 + (p - p0) * (i / 40)
+            self.q_target[self.arm_q], _ = self.ik(pi, slerp([i / 40]).as_matrix()[0], iters=40)
+        for _ in range(5):
+            self.q_target[self.arm_q], _ = self.ik(p, R, iters=60)
+        q1 = self.q_target[self.arm_q].copy()
+        self.q_target[:], self.q_ref = keep, keep_ref
+        p1, R1 = self.fk(q1)
+        ang = np.linalg.norm(Rotation.from_matrix(R1.T @ R).as_rotvec())
+        # orientation tolerance: some poses are not exactly reachable (fingers down near the body
+        # tilts ~35 deg); the IK's compromise is still the arm to travel to
+        return q1 if np.linalg.norm(p1 - p) < 0.01 and ang < np.radians(45) else None
+
+    def joint_path(self, q1: np.ndarray, steps: int) -> list[tuple[np.ndarray, np.ndarray]]:
+        """TCP poses along a smooth joint-space move from the current arm target to q1.
+
+        Used for large wrist turns: a Cartesian slerp of ~170 deg (grip D vs fingers down) passes
+        through orientations the arm cannot reach, so the per-step IK lags and then snaps the
+        wrist round. Each returned pose's joints are registered as an IK hint, so step() replays
+        the planned joints instead of re-solving (the action log stays Cartesian)."""
+        q0 = self.q_target[self.arm_q].copy()
+        self._ik_hints = {}
+        out = []
+        for i in range(1, steps + 1):
+            u = i / steps
+            q = q0 + (q1 - q0) * (u * u * (3 - 2 * u))
+            p, R = self.fk(q)
+            self._ik_hints[_hint_key(np.concatenate([p, rot6d(R)]))] = q
+            out.append((p, R))
+        # the online IK's null-space pull keeps the arm where this move leaves it (pulling it back
+        # to the home arm would jump the shoulder on the next Cartesian step)
+        self.q_ref = np.asarray(q1, float).copy()
+        return out
+
     def _hand_targets(self, closure: float) -> None:
         for k, jid in self.hand_j.items():
             self.q_target[self.model.jnt_qposadr[jid]] = HAND_OPEN[k] + closure * (
@@ -715,7 +807,11 @@ class Station:
         action = np.asarray(action, float)
         p, R = action[:3], from_rot6d(action[3:9])
         self.closure = float(np.clip(action[9], 0.0, 1.0))
-        q_arm, err = self.ik(p, R)
+        hint = getattr(self, "_ik_hints", {}).pop(_hint_key(action[:9]), None)
+        if hint is not None:  # a planned joint-space move (joint_path)
+            q_arm, err = hint, float(np.linalg.norm(self.fk(hint)[0] - p))
+        else:
+            q_arm, err = self.ik(p, R)
         self.q_target[self.arm_q] = q_arm
         self._hand_targets(self.closure)
         events: list[str] = []

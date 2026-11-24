@@ -253,6 +253,12 @@ class CodePolicy:
     def actions(self):
         st = self.st
         pinch = S.HOME_TCP.copy() if self.start is None else np.asarray(self.start, float).copy()
+        if self.R_grip is not st.grasp_rot:  # grip D turns at home: get there first (a look
+            now = st.tcp_pose()[0]  # leaves the arm out of the camera's view)
+            n = int(np.ceil(np.linalg.norm(pinch - now) / (self.speed / S.CTRL_HZ)))
+            for i in range(1, n + 1):
+                p = now + (pinch - now) * float(smoothstep(i / n))
+                yield np.concatenate([p, S.rot6d(st.grasp_rot), [0.0]]), "above_bowl"
         for phase, target, c, hold in self.plan:
             if (
                 phase == "above_plate" and st.grasped
@@ -268,17 +274,35 @@ class CodePolicy:
                 target = o["plate"] + np.array([0, 0, PLACE_CLEAR + 0.10]) - held
                 self.plan[5] = ("lower", target - np.array([0, 0, 0.10]), 1.0, 0)
                 self.plan[6] = ("open", target - np.array([0, 0, 0.10]), 0.0, 5)
-            n = max(1, int(np.ceil(np.linalg.norm(target - pinch) / (self.speed / S.CTRL_HZ))))
+            travel = max(1, int(np.ceil(np.linalg.norm(target - pinch) / (self.speed / S.CTRL_HZ))))
+            n = travel
             start = pinch.copy()
             R0, R1 = self._rot(phase)
-            if R0 is not R1:  # rotate on the way, at most ~1 rad/s
-                ang = np.linalg.norm(Rotation.from_matrix(R0.T @ R1).as_rotvec())
-                n = max(n, int(np.ceil(ang * S.CTRL_HZ)))
+            slerp = None
+            ang = 0.0 if R0 is R1 else np.linalg.norm(Rotation.from_matrix(R0.T @ R1).as_rotvec())
+            if ang > S.BIG_TURN_RAD:  # grip D vs fingers down: never spin the hand while travelling
+                m = max(1, int(np.ceil(ang / S.TURN_RAD_S * S.CTRL_HZ)))
+                if phase == "home":  # back to the known home arm, in joint space
+                    q1, n = st.home_q(), 0
+                    m = max(m, travel)
+                else:  # orient first, in place, then travel with the orientation fixed
+                    q1 = st.solve_turn(R1)
+                    if q1 is None:  # else turn and travel together, in joint space
+                        q1, n = st.solve_turn(R1, target), 0
+                        m = max(m, travel)
+                if q1 is not None:
+                    for p, R in st.joint_path(q1, m):
+                        yield np.concatenate([p, S.rot6d(R), [c]]), phase
+                else:  # no clean turn found: the Cartesian slerp along the way
+                    n = max(travel, m)
+                    slerp = Slerp([0, 1], Rotation.from_matrix([R0, R1]))
+            elif ang > 0:  # a small turn (the carry's yaw toward the plate): along the way
+                n = max(n, int(np.ceil(ang / S.TURN_RAD_S * S.CTRL_HZ)))
                 slerp = Slerp([0, 1], Rotation.from_matrix([R0, R1]))
             for i in range(1, n + 1):
                 u = float(smoothstep(i / n))
                 p = start + (target - start) * u
-                R = R1 if R0 is R1 else slerp([u]).as_matrix()[0]
+                R = R1 if slerp is None else slerp([u]).as_matrix()[0]
                 yield np.concatenate([p, S.rot6d(R), [c]]), phase
             pinch = target
             cmd = pinch

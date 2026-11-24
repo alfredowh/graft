@@ -150,7 +150,11 @@ class WalkTo(GenLeaf):
 
 
 def arm_to(station: S.Station, tcp: np.ndarray, closure: float, steps: int = 12):
-    """Move the TCP in a straight line to `tcp` (fingers-down orientation), yielding per step."""
+    """Move the TCP in a straight line to `tcp` (fingers-down orientation), yielding per step;
+    a large turn back to fingers down (from grip D) is planned in joint space."""
+    for p, R in station.turn_first(station.grasp_rot, tcp):
+        station.step(np.concatenate([p, S.rot6d(R), [closure]]))
+        yield
     start = station.tcp_pose()[0]
     for k in range(1, steps + 1):
         p = start + (tcp - start) * float(E.smoothstep(k / steps))
