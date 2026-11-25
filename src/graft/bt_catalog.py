@@ -820,6 +820,7 @@ TEMPLATES = {
 def task_block(ws: dict, hardened: bool = False) -> dict:
     """The default tree for one workstation's task (main skill with retries, then a person).
 
+    The bowl task runs its main program only when the scene is as expected (scene_nominal).
     hardened (v2, from the failure catalog): the pack task also checks that no unordered item is
     in the tray; the drawer task re-opens the drawer before loading if a look finds it shut."""
     task, sid = ws["task"], ws["id"]
@@ -834,7 +835,12 @@ def task_block(ws: dict, hardened: bool = False) -> dict:
                     "type": "fallback",
                     "name": "bowl on plate",
                     "children": [
-                        skill_node("bowl_to_plate_code"),
+                        {  # as in bowl_cell_twin v2: an unexpected scene (F26 box on the plate,
+                            # F28) skips the main program, which would make it worse
+                            "type": "sequence",
+                            "name": "main program if the scene is as expected",
+                            "children": [tool("scene_nominal"), skill_node("bowl_to_plate_code")],
+                        },
                         skill_node(rec_skill["twin_code"]),
                         skill_node(rec_skill["reset_code"]),
                         skill_node("escalate"),
