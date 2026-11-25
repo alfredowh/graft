@@ -820,7 +820,8 @@ TEMPLATES = {
 def task_block(ws: dict, hardened: bool = False) -> dict:
     """The default tree for one workstation's task (main skill with retries, then a person).
 
-    The bowl task runs its main program only when the scene is as expected (scene_nominal).
+    The bowl task runs its main program, and the unrehearsed re-run recovery, only when the
+    scene is as expected (scene_nominal); otherwise twin_code, then a person.
     hardened (v2, from the failure catalog): the pack task also checks that no unordered item is
     in the tray; the drawer task re-opens the drawer before loading if a look finds it shut."""
     task, sid = ws["task"], ws["id"]
@@ -842,7 +843,17 @@ def task_block(ws: dict, hardened: bool = False) -> dict:
                             "children": [tool("scene_nominal"), skill_node("bowl_to_plate_code")],
                         },
                         skill_node(rec_skill["twin_code"]),
-                        skill_node(rec_skill["reset_code"]),
+                        {  # reset_code re-runs the main program unrehearsed: same guard, on a
+                            # fresh look (a slip can leave an expected scene; a box on the plate
+                            # cannot, and the re-run set the bowl on the box)
+                            "type": "sequence",
+                            "name": "re-run if the scene is as expected",
+                            "children": [
+                                tool("look", release_first=True),
+                                tool("scene_nominal"),
+                                skill_node(rec_skill["reset_code"]),
+                            ],
+                        },
                         skill_node("escalate"),
                     ],
                 },
