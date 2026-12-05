@@ -5,7 +5,7 @@ Columns follow a process FMEA (IEC 60812, AIAG-VDA): failure mode, cause (how it
 effect if nothing reacts, how the tree should detect it, how it should react. The reaction
 classes are the ones industrial cells use: continue, retry or alternative branch (ABB RAPID
 RETRY / TRYNEXT, BT fallback), hold and ask the operator (PackML Held, S7-GRAPH supervision
-error + acknowledge). The *results* are never written here: `tools/g1/failure_catalog.py` runs
+error + acknowledge). The *results* are never written here: `src/graft/failure_catalog.py` runs
 the cases and logs them under data/.
 
 Stdlib only (the studio and the tests import it).
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import copy
 
-from tools.g1 import bt_catalog as C
+from graft import bt_catalog as C
 
 SEEDS = [1000, 1001, 1002]  # held-out layouts; scene cases fix the layout and run once
 # fault steps count from the start of the first policy block; the code program grasps at about
@@ -202,7 +202,7 @@ CASES += [
     },
 ]
 
-# ---- pack an order and load a drawer (tools/g1/tasks.py). A pick-and-place block approaches for
+# ---- pack an order and load a drawer (src/graft/tasks.py). A pick-and-place block approaches for
 # steps 0-15, grips 16-19, lifts 20-25, carries 26-35, lowers 36-41 and lets go at 42; `during`
 # points a fault at one block (the second item's pick, the drawer opening).
 PACK = "pack_order"

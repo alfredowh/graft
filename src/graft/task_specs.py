@@ -1,7 +1,7 @@
 """Workstation task specs of the G1 cell: layouts, cell validation, checks on the perceived state.
 
 Standard library only (the studio, the catalog and the tests import it); the simulator side
-(scene objects, perception, code programs, truth) is tools/g1/tasks.py, which re-exports all of
+(scene objects, perception, code programs, truth) is src/graft/tasks.py, which re-exports all of
 this. Base frame of the workstation: x forward, y left, metres from the standing pelvis.
 """
 

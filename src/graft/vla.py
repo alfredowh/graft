@@ -4,7 +4,7 @@
 images and 10-D TCP state to the policy's inputs, and returns 10-D TCP actions (its internal
 action chunk queue is used as is). The behavior tree's VLA skill uses the same class.
 
-    MUJOCO_GL=egl sims/.venv-lerobot/bin/python -m tools.g1.vla \
+    MUJOCO_GL=egl uv run python -m graft.vla \
         --policy data/g1_vla/train/smolvla_human/checkpoints/last/pretrained_model \
         --seeds 1000-1029 --out data/g1_vla/eval/smolvla_human
 """
@@ -20,7 +20,8 @@ import imageio
 import mujoco
 import numpy as np
 import torch
-from tools.g1 import sim as S
+
+from graft import sim as S
 
 TASK = "put the bowl on the plate"
 
@@ -103,7 +104,7 @@ def overview_camera(station: S.Station) -> mujoco.MjvCamera:
 
 
 def main() -> None:
-    from tools.g1.collect import parse_range
+    from graft.collect import parse_range
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--policy", type=Path, required=True)

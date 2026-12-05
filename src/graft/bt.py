@@ -16,7 +16,7 @@ Check uses the camera twin (perceived state), not simulator truth; truth is only
 evaluation. The tree exports to BehaviorTree.CPP v4 XML (opens in Groot2) and logs every tick
 (node statuses, active leaf, events) for the run viewer.
 
-    MUJOCO_GL=egl sims/.venv-lerobot/bin/python -m tools.g1.bt --main code --recovery twin_code \
+    MUJOCO_GL=egl uv run python -m graft.bt --main code --recovery twin_code \
         --disturb slip@30 --seed 1003 --out data/g1_bt/code_slip
 """
 
@@ -34,9 +34,10 @@ import mujoco
 import numpy as np
 import py_trees
 from py_trees.common import Status
-from tools.g1 import experts as E
-from tools.g1 import sim as S
-from tools.g1 import twin as T
+
+from graft import experts as E
+from graft import sim as S
+from graft import twin as T
 
 CHECK_MAX_M = 0.03  # perceived distance accepted as done (twin bias up to ~1 cm at the plate edge)
 CLEAR_TCP = np.array([0.16, -0.36, 0.10])  # arm out of the head camera's view of the table
@@ -66,7 +67,7 @@ class Ctx:
     def get_vla(self, which: str = "main"):
         path = self.vla_path if which == "main" else self.vla_recovery_path
         if path not in self.vlas:
-            from tools.g1.vla import VLAPolicy
+            from graft.vla import VLAPolicy
 
             self.vlas[path] = VLAPolicy(path)
         return self.vlas[path]
@@ -561,7 +562,7 @@ def main() -> None:
         vla_recovery_path=args.vla_recovery,
     )
     if args.monitor:
-        from tools.g1.monitor import LiveMonitor
+        from graft.monitor import LiveMonitor
 
         ctx.monitor = LiveMonitor(args.monitor)
     root = build_tree(ctx, args.main, [r for r in args.recovery.split(",") if r])

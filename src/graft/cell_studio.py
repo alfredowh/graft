@@ -1,11 +1,11 @@
 """G1 Cell Studio: define the task, environment and monitor, design the behavior tree by drag and
 drop, and run it live on the MuJoCo G1 cell.
 
-    MUJOCO_GL=egl sims/.venv-lerobot/bin/python -m tools.g1.cell_studio --port 8800
+    MUJOCO_GL=egl uv run python -m graft.cell_studio --port 8800
     # then open http://localhost:8800
 
 A stdlib HTTP server. One worker thread owns MuJoCo, the GL contexts and the SmolVLA models (cached
-across runs); it runs one tree at a time through tools/g1/bt_spec.run_spec. The browser gets node
+across runs); it runs one tree at a time through src/graft/bt_spec.run_spec. The browser gets node
 statuses and log events over Server-Sent Events (/api/events) and the overview and head cameras as
 MJPEG (/video/overview.mjpg, /video/head.mjpg). Every run is logged under data/g1_studio/runs/.
 """
@@ -30,11 +30,12 @@ os.environ.setdefault("MUJOCO_GL", "egl")
 
 import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
-from tools.g1 import bt_catalog as C  # noqa: E402
-from tools.g1 import bt_spec as R  # noqa: E402
-from tools.g1 import failure_cases as F  # noqa: E402
-from tools.g1 import sim as S  # noqa: E402
-from tools.g1 import tasks as K  # noqa: E402
+
+from graft import bt_catalog as C  # noqa: E402
+from graft import bt_spec as R  # noqa: E402
+from graft import failure_cases as F  # noqa: E402
+from graft import sim as S  # noqa: E402
+from graft import tasks as K  # noqa: E402
 
 WEB = Path(__file__).parent / "studio_web"
 STATIC = {"studio.js": "text/javascript", "studio.css": "text/css"}
@@ -402,7 +403,7 @@ def make_handler(state: State):
                     {"running": state.running, "ask": state.pending_ask, "runs": list_runs()}
                 )
             if u.path == "/api/tree_library":
-                from tools.g1 import tree_library as TL
+                from graft import tree_library as TL
 
                 q = parse_qs(u.query)
                 if "name" in q:
@@ -497,7 +498,7 @@ def make_handler(state: State):
                 state.answer = body.get("answer")
                 return self._json({"ok": True})
             if u.path == "/api/tree_library":
-                from tools.g1 import tree_library as TL
+                from graft import tree_library as TL
 
                 q = parse_qs(u.query)
                 if "name" in q:

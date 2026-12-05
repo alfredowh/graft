@@ -13,7 +13,7 @@ robot cannot fall and balance is not simulated); arms, waist and hands are PD-co
 physics with gravity compensation, so contact with the tables and objects stays physical. This
 trades balance physics for visuals and determinism on purpose; summary.json says so.
 
-    MUJOCO_GL=egl sims/.venv-g1/bin/python tools/g1_stations.py --out data/g1_stations/walk02
+    MUJOCO_GL=egl uv run python -m graft.stations --out data/g1_stations/walk02
 
 Writes walk.mp4 (tracking view), overview.png, steps.jsonl and summary.json. Run from the ANTS root.
 """
@@ -31,9 +31,9 @@ import mink
 import mujoco
 import numpy as np
 
-ROBOT_XML = Path(
-    "sims/unitree_rl_gym/resources/robots/g1_description/g1_29dof_with_hand_rev_1_0.xml"
-)
+from graft.paths import UNITREE_RL_GYM
+
+ROBOT_XML = UNITREE_RL_GYM / "resources/robots/g1_description/g1_29dof_with_hand_rev_1_0.xml"
 DT, CTRL_DT = 0.002, 0.02  # physics 500 Hz, gait/IK 50 Hz
 ANKLE_Z = 0.036  # ankle-roll origin height with the sole on the floor (measured standing)
 FOOT_Y = 0.11  # half the foot separation while walking

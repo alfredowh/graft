@@ -1,16 +1,11 @@
 """G1 workstation tasks: cell validation, job trees, layouts inside the reach map, perceived checks.
 
-The simulator parts (tools/g1/tasks.py: scene, programs, truth) need MuJoCo and the LIBERO assets;
+The simulator parts (src/graft/tasks.py: scene, programs, truth) need MuJoCo and the LIBERO assets;
 they are checked by running the job templates (`bt_spec --template job_*`), not here.
 """
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # repo-level tools/ (not in src/)
-
-from tools.g1 import bt_catalog as C  # noqa: E402
-from tools.g1 import task_specs as K  # noqa: E402
+from graft import bt_catalog as C  # noqa: E402
+from graft import task_specs as K  # noqa: E402
 
 
 def test_default_cell_is_the_original_bowl_cell():

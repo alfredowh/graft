@@ -3,7 +3,7 @@
 A second embodiment for ANTS: a Unitree G1 humanoid (29 DoF, Dex3 hands) in one MuJoCo scene walks
 from a dock to a work station, puts a bowl on a plate, and walks back. Skills are blocks in a
 behavior tree (code program or SmolVLA), failures are caught by the skillwatch monitor, and the
-robot recovers through a camera twin of the cell. All tools live in `tools/g1/` and run in the
+robot recovers through a camera twin of the cell. All tools live in `src/graft/` and run in the
 separate venv `sims/.venv-lerobot` (run book: experiment `g1_showcase`, commands `g1.*`).
 
 **Prototype, not a released skill.** See Simplifications; every number below comes from logged runs
@@ -13,17 +13,17 @@ under `data/` (paths given).
 
 | Piece | File | What it does |
 |---|---|---|
-| Station | `tools/g1/sim.py` | LIBERO bowl and plate on a table, standing G1 (legs kinematic), right-arm PD, head and wrist cameras, grasp assist, walk dock to station and back (deterministic gait reused from `tools/g1_stations.py`) |
-| Action space | `tools/g1/sim.py` | 10 numbers at 10 Hz: right-hand TCP (pinch point) position + 6D rotation + closure, robot base frame; IK on the arm |
-| Experts | `tools/g1/experts.py` | human-demo retargeting (hurobo clips, object-relative, path scaled 0.6), scripted code program, recovery program |
-| Data | `tools/g1/collect.py`, `to_lerobot.py` | episodes with video, LeRobot dataset (sharded H.264, merged) |
-| VLA | `tools/g1/vla.py` | SmolVLA wrapper (inference, held-out evaluation) |
-| Behavior tree | `tools/g1/bt.py` | py_trees runtime, policies as skill blocks, recoveries, escalation, BehaviorTree.CPP v4 XML export (Groot2) |
-| scene2twin | `tools/g1/twin.py` | head-camera RGB-D -> point cloud -> bowl / plate poses -> sim twin to rehearse a recovery |
-| Monitor | `tools/g1/monitor.py` | skillwatch L2 envelope fitted on successful runs; live in the tree |
-| Evaluation | `tools/g1/deploy_eval.py` | full tree x recovery strategy x injected failure on held-out layouts |
-| Report | `tools/g1/report.py` | collects the logged results for the report page |
-| Studio | `tools/g1/cell_studio.py`, `bt_catalog.py`, `bt_spec.py`, `studio_web/` | web app: define task, environment and monitor, design the tree by drag and drop, run it live |
+| Station | `src/graft/sim.py` | LIBERO bowl and plate on a table, standing G1 (legs kinematic), right-arm PD, head and wrist cameras, grasp assist, walk dock to station and back (deterministic gait reused from `src/graft/stations.py`) |
+| Action space | `src/graft/sim.py` | 10 numbers at 10 Hz: right-hand TCP (pinch point) position + 6D rotation + closure, robot base frame; IK on the arm |
+| Experts | `src/graft/experts.py` | human-demo retargeting (hurobo clips, object-relative, path scaled 0.6), scripted code program, recovery program |
+| Data | `src/graft/collect.py`, `to_lerobot.py` | episodes with video, LeRobot dataset (sharded H.264, merged) |
+| VLA | `src/graft/vla.py` | SmolVLA wrapper (inference, held-out evaluation) |
+| Behavior tree | `src/graft/bt.py` | py_trees runtime, policies as skill blocks, recoveries, escalation, BehaviorTree.CPP v4 XML export (Groot2) |
+| scene2twin | `src/graft/twin.py` | head-camera RGB-D -> point cloud -> bowl / plate poses -> sim twin to rehearse a recovery |
+| Monitor | `src/graft/monitor.py` | skillwatch L2 envelope fitted on successful runs; live in the tree |
+| Evaluation | `src/graft/deploy_eval.py` | full tree x recovery strategy x injected failure on held-out layouts |
+| Report | `src/graft/report.py` | collects the logged results for the report page |
+| Studio | `src/graft/cell_studio.py`, `bt_catalog.py`, `bt_spec.py`, `studio_web/` | web app: define task, environment and monitor, design the tree by drag and drop, run it live |
 
 ## Decisions
 
@@ -109,7 +109,7 @@ the check sees it 20.6 cm from the plate, the twin rehearses a recovery program,
 
 ## G1 Cell Studio
 
-`MUJOCO_GL=egl sims/.venv-lerobot/bin/python -m tools.g1.cell_studio --port 8800`, then open
+`MUJOCO_GL=egl uv run python -m graft.cell_studio --port 8800`, then open
 http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `g1.bt_spec`).
 
 - **Left, define:** task (bowl to plate, go to workstation), environment (layout seed, robot starts at
@@ -141,7 +141,7 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
   simulation and is logged as a human intervention.
 - **Logged:** every run writes `data/g1_studio/runs/<time>_<policy>_<faults>_s<seed>/` (spec, env
   with scene and faults, BT.CPP XML, `bt_log.json`, videos, twin snapshots). `python -m
-  tools.g1.bt_spec --spec RUN/spec.json --env RUN/env.json` replays a run headless; live faults are
+  graft.bt_spec --spec RUN/spec.json --env RUN/env.json` replays a run headless; live faults are
   logged but not replayed.
 - **Moved plate:** the `look` leaf replaces a partly hidden plate (bowl on it, arm in the way) by
   its remembered pose, because occlusion shifts the estimate by 3-4 cm. That rule assumed the
@@ -150,10 +150,10 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
   more than 18 % of the plate's visible points lie outside its remembered footprint (on 47 logged
   looks: moved more than 3 cm, at least 26 %; not moved, at most 9.4 %). The same run then
   recovers (2.0 cm, `scene_plate_move_code_v3`); the parity case is unchanged. The deployment
-  matrix (`tools/g1/bt.py`) keeps the old rule; none of its cells moves the plate.
-- **Failure-case catalog (FMEA-style):** `tools/g1/failure_cases.py` lists 24 failure modes (bowl F01-F12, below; pack and drawer F13-F24 under Workstations and tasks), each
+  matrix (`src/graft/bt.py`) keeps the old rule; none of its cells moves the plate.
+- **Failure-case catalog (FMEA-style):** `src/graft/failure_cases.py` lists 24 failure modes (bowl F01-F12, below; pack and drawer F13-F24 under Workstations and tasks), each
   with cause (the injected scene + faults), effect, expected detection, reaction and origin
-  (designed, or found in the studio). `tools.g1.failure_catalog` runs every case against tree
+  (designed, or found in the studio). `graft.failure_catalog` runs every case against tree
   versions (held-out seeds 1000-1002; scene cases once) and logs a verdict per run, worst first:
   *false done* (tree said done, truth not), escalated, *false reject* (truth done within 4.5 cm,
   the 3 cm camera check refused it), recovered, main. The studio's card 5 merges every logged run (columns v1 / v2 /
@@ -192,7 +192,7 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
   visits them in order, and "Build job tree" loads the default tree (walk, task, ask a person,
   back to the dock). The second table stands 1.6 m to the robot's left and faces the same way, so
   each station's base frame is a pure translation of the first and every program runs unchanged
-  at either station (`sim.WORKSTATIONS`). Tasks (`tools/g1/tasks.py`, layouts and checks in the
+  at either station (`sim.WORKSTATIONS`). Tasks (`src/graft/tasks.py`, layouts and checks in the
   standard-library `task_specs.py`):
   - **Bowl to plate:** as above (code program or SmolVLA, camera twin, recoveries).
   - **Pack an order** (order picking / kitting): three LIBERO grocery boxes (butter, cream cheese,
@@ -257,7 +257,7 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
   lines. The live view is framed orange as the simulated robot standing in for the real cell.
 - **Claude-written recovery (states the policy was never developed for):**
   `generated_recovery` asks Claude (`claude-opus-5-5`, Anthropic API) for a short program on a
-  small robot API (`tools/g1/recovery_api.py`: look, move with a wrist tilt, open/close, hold).
+  small robot API (`src/graft/recovery_api.py`: look, move with a wrist tilt, open/close, hold).
   The input is the twin estimate, what the tree already tried and the head-camera image. The
   program is checked statically and rehearsed in a twin built from the same estimate. It runs
   on the robot only if the rehearsal finishes the task; a failed rehearsal goes back to Claude
@@ -281,7 +281,7 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
   - A bowl on its side is not a resting state for this bowl: in 9 tries it rolled back upright or
     off the table, so that case was dropped.
 - **Saved recoveries:** a written program that passed its rehearsal and ran on the robot is
-  saved (`data/g1_studio/recoveries/<id>`, `tools.g1.recoveries list | show | save | admit`).
+  saved (`data/g1_studio/recoveries/<id>`, `graft.recoveries list | show | save | admit`).
   It appears in the studio palette as "recover · saved: <id>" (rehearsed in the twin, then run;
   no model call) and can be inserted into any tree (`deliver_tree(..., ["saved:<id>"])`,
   `failure_catalog --add-saved <id>` or `--tree-file <studio tree>`). Gate run
@@ -324,7 +324,7 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
     unable to stretch out).
   - The carry's small yaw toward the plate stays a slerp along the way.
 
-  `tools.g1.motion_check` measures this. On seeds 1000-1005 the hand turn equals the needed
+  `graft.motion_check` measures this. On seeds 1000-1005 the hand turn equals the needed
   turn, the lag is at most 4°, and every run still succeeds (bowl 0.7-0.8 cm from the plate
   centre). The production grip makes no large turn, so its motion is unchanged.
 
@@ -382,10 +382,10 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
   run on the robot, then checked with the tree's own look. On success it is saved, and the
   running tree gets "recover · saved: <id>" before `escalate`. The library records this as a
   new tree version (author `auto (escalation)`).
-- **Behavior tree library with versions** (`tools/g1/tree_library.py`,
+- **Behavior tree library with versions** (`src/graft/tree_library.py`,
   `data/g1_studio/tree_library/<name>/`). Every run logs its tree by name (env `tree_name`;
   studio "Tree name"). A new structure becomes a new version with parent, author, reason,
-  diff and source run, and every run is logged against its version. `tools.g1.run_tree` runs a
+  diff and source run, and every run is logged against its version. `graft.run_tree` runs a
   library tree on cases, always on the latest version. Studio card 6 lists versions and loads
   one into the editor. Logged runs have a **replay** (tree states, log, timeline and twin
   rehearsals in sync with the run video). Card 2's "Unexpected state" sets the new scenes.
@@ -395,7 +395,7 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
   fits a plate plane (tilt) and builds a tilted plate, lifted clear of the bowl. The plate's
   edge can be grasped (the hand keeps colliding with it, so other runs are unchanged).
 - **Run `bowl_cell_twin`** (grip D, escalation `generate`, one run per case, seed-1000 scenes;
-  `uv run python -m tools.g1.tree_library history bowl_cell_twin`):
+  `uv run python -m graft.tree_library history bowl_cell_twin`):
 
   | Tree | F26 box on plate | F25 bowl upside down | E1 plate leaning | E2 bowl upside down on plate |
   |---|---|---|---|---|
@@ -417,9 +417,9 @@ http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `
     ran one. The limit is the arm's wrist reach; the plan was not the problem.
   - Claude cost for this whole session: $3.21 in data/g1_studio/claude/ledger.jsonl (all
     G1 runs: F25/F26 tests, both tree rounds). Each written program cost $0.03-0.30.
-- **Same runtime as the evaluation:** the leaves reuse `tools/g1/bt.py`; the default trees from the
+- **Same runtime as the evaluation:** the leaves reuse `src/graft/bt.py`; the default trees from the
   quick builder are the deployment-matrix trees. Parity check: `deliver_code` with slip@30 on
-  seed 1000 gives the same outcome as `tools.g1.bt` (SUCCESS, 56.2 s robot time, bowl 1.74 cm
+  seed 1000 gives the same outcome as `graft.bt` (SUCCESS, 56.2 s robot time, bowl 1.74 cm
   from the plate centre; `data/g1_studio/parity_*`).
 - **Limits:** one run at a time, local use only (the page starts robot runs; bind stays
   127.0.0.1); scheduled faults apply to the first policy block that runs; the scene editor is 2D

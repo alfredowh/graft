@@ -22,7 +22,8 @@ from dataclasses import asdict, dataclass, field
 
 import mujoco
 import numpy as np
-from tools.g1 import sim as S
+
+from graft import sim as S
 
 W, H = 640, 480
 D435_BASELINE, D435_SUBPIX = 0.050, 0.08

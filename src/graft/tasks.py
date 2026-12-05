@@ -6,7 +6,7 @@ A *cell* is a list of workstations, each with one task (the studio's scene selec
      {"id": "workstation_2", "task": "pack_order", "order": ["butter", "chocolate_pudding"]}]
 
 Tasks (industrial names in brackets):
-- bowl_to_plate: the original task (tools/g1/sim.py, experts.py, SmolVLA).
+- bowl_to_plate: the original task (src/graft/sim.py, experts.py, SmolVLA).
 - pack_order [order picking / kitting]: pick the ordered grocery boxes from the pick area and put
   them into a kitting tray; the other boxes stay. Done = every ordered item inside the tray, no
   other item in it, hand empty.
@@ -31,15 +31,14 @@ from __future__ import annotations
 
 import math
 from functools import cache
-from pathlib import Path
 
 import mujoco
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[2]
-HOPE = ROOT / "ASPIRE/third_party/LIBERO-PRO/libero/libero/assets/stable_hope_objects"
+from graft.paths import HOPE_OBJECTS as HOPE
+
 # layouts, cell checks and perceived-state checks live in the stdlib module (re-exported here)
-from tools.g1.task_specs import (  # noqa: F401, E402
+from graft.task_specs import (  # noqa: F401, E402
     CAB,
     CONTAINERS,
     DEFAULT_ORDER,
@@ -209,7 +208,7 @@ def add_task_objects(spec, ws: dict, origin) -> list[str]:
 def perceive(station, names: list[str], noise: bool = False) -> dict:
     """Head-camera estimate of each named body: centre (x, y), top z, visible points; for the
     drawer also the front face x, the opening and the handle point. Base frame."""
-    from tools.g1 import twin as T
+    from graft import twin as T
 
     cap = T.capture(station, noise)
     m = station.model
@@ -249,7 +248,7 @@ def _smooth(x: float) -> float:
 
 
 def _line(station, a, b, closure: float, steps: int):
-    from tools.g1 import sim as S
+    from graft import sim as S
 
     a, b = np.asarray(a, float), np.asarray(b, float)
     for p, R in station.turn_first(station.rest_rot, b):  # from grip D: joint-space turn
@@ -261,7 +260,7 @@ def _line(station, a, b, closure: float, steps: int):
 
 
 def _hold(station, p, closure: float, steps: int):
-    from tools.g1 import sim as S
+    from graft import sim as S
 
     for _ in range(steps):
         yield np.concatenate([np.asarray(p, float), S.rot6d(station.rest_rot), [closure]])
@@ -341,7 +340,7 @@ def truth(station, cell: list[dict]) -> dict:
     """Per-workstation truth from the simulator plus an overall `success` (every task done).
     Base-frame positions are relative to the robot's current stand point, so they are measured
     against each workstation's own origin here."""
-    from tools.g1 import sim as S
+    from graft import sim as S
 
     d, m = station.data, station.model
     per = {}
@@ -398,7 +397,7 @@ def truth(station, cell: list[dict]) -> dict:
 
 def fix_by_hand(station, ws: dict) -> str:
     """Simulated human intervention for a task (logged by the caller): finish what is missing."""
-    from tools.g1 import sim as S
+    from graft import sim as S
 
     m, d = station.model, station.data
     station.release()

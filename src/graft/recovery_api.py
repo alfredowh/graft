@@ -19,7 +19,8 @@ import traceback
 
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
-from tools.g1 import sim as S
+
+from graft import sim as S
 
 MAX_STEPS = 600  # 60 s of robot time per program
 IDLE_S = 20.0  # wall-clock seconds a program may compute without calling the API

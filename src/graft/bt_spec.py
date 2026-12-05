@@ -1,16 +1,16 @@
-"""Build and run a G1 behavior tree from a studio JSON spec (format in tools/g1/bt_catalog.py).
+"""Build and run a G1 behavior tree from a studio JSON spec (format in src/graft/bt_catalog.py).
 
-The leaves reuse the evaluated tree's pieces (tools/g1/bt.py: RunPolicy, perceive, arm_to, the
+The leaves reuse the evaluated tree's pieces (src/graft/bt.py: RunPolicy, perceive, arm_to, the
 twin rehearsal), so the catalog's deliver templates behave like the trees in the deployment
-matrix. The studio server (tools/g1/cell_studio.py) runs trees through `run_spec` with live hooks;
+matrix. The studio server (src/graft/cell_studio.py) runs trees through `run_spec` with live hooks;
 this CLI runs one headless:
 
-    MUJOCO_GL=egl sims/.venv-lerobot/bin/python -m tools.g1.bt_spec --template deliver_code \
+    MUJOCO_GL=egl uv run python -m graft.bt_spec --template deliver_code \
         --disturb slip@30 --seed 1000 --out data/g1_studio/cli_code_slip
 
 Replay a studio run headless (same tree, scene and faults):
 
-    ... -m tools.g1.bt_spec --spec RUN/spec.json --env RUN/env.json --out data/g1_studio/replay
+    ... -m graft.bt_spec --spec RUN/spec.json --env RUN/env.json --out data/g1_studio/replay
 """
 
 from __future__ import annotations
@@ -27,12 +27,13 @@ import mujoco
 import numpy as np
 import py_trees
 from py_trees.common import Status
-from tools.g1 import bt as B
-from tools.g1 import bt_catalog as C
-from tools.g1 import experts as E
-from tools.g1 import sim as S
-from tools.g1 import tasks as K
-from tools.g1 import twin as T
+
+from graft import bt as B
+from graft import bt_catalog as C
+from graft import experts as E
+from graft import sim as S
+from graft import tasks as K
+from graft import twin as T
 
 LOC_POSE = {**S.WORKSTATIONS, "dock": S.DOCK}
 IMPL_TO_POLICY = {"code": "code", "smolvla": "vla", "smolvla_recovery": "vla_recovery"}
@@ -580,13 +581,13 @@ class RehearseLeaf(Leaf):
 
 
 class GeneratedRecoveryLeaf(Leaf):
-    """Claude writes a recovery program from the twin (tools/g1/recovery_writer.py); it is
+    """Claude writes a recovery program from the twin (src/graft/recovery_writer.py); it is
     rehearsed in a twin built from the same estimate and runs on the robot only if the rehearsal
     finishes the task. A failed rehearsal goes back to the writer once more (attempts)."""
 
     def run(self):
-        from tools.g1 import recovery_api as RA
-        from tools.g1 import recovery_writer as W
+        from graft import recovery_api as RA
+        from graft import recovery_writer as W
 
         ctx, st = self.ctx, self.ctx.station
         tw = ctx.twin
@@ -688,7 +689,7 @@ class GeneratedRecoveryLeaf(Leaf):
         ctx.log("generated_run", node=self.name, program_error=run.error, notes=run.notes)
         self.result = run.error is None
         if self.result:  # keep it: any tree can reuse it as a saved recovery (candidate)
-            from tools.g1 import recoveries
+            from graft import recoveries
 
             rid = recoveries.save(
                 code,
@@ -708,11 +709,11 @@ class GeneratedRecoveryLeaf(Leaf):
 
 
 class SavedRecoveryLeaf(Leaf):
-    """A saved recovery program (tools/g1/recoveries.py): rehearse in the twin, then run."""
+    """A saved recovery program (src/graft/recoveries.py): rehearse in the twin, then run."""
 
     def run(self):
-        from tools.g1 import recoveries
-        from tools.g1 import recovery_api as RA
+        from graft import recoveries
+        from graft import recovery_api as RA
 
         ctx, rid = self.ctx, self.p["recovery"]
         try:
@@ -895,7 +896,7 @@ class AskHumanLeaf(Leaf):
 
     def update_tree(self, rid: str) -> None:
         """Insert the saved recovery before the escalation skill; record a new tree version."""
-        from tools.g1 import tree_library as TL
+        from graft import tree_library as TL
 
         ctx = self.ctx
         spec = TL.clean(ctx.spec)
@@ -1191,7 +1192,7 @@ def run_spec(
     escalation = env.get("escalation", "ask")
     if escalation not in ESCALATION_MODES:
         raise ValueError(f"escalation must be one of {ESCALATION_MODES}")
-    from tools.g1 import tree_library as TL
+    from graft import tree_library as TL
 
     tree_name = env.get("tree_name") or "unnamed"
     tree_version = TL.ensure(tree_name, spec, source_run=str(out))
@@ -1223,10 +1224,10 @@ def run_spec(
     ctx.obstacles = list((scene or {}).get("obstacles") or [])
     ctx.spec, ctx.escalation = spec, escalation
     ctx.tree_name, ctx.tree_version, ctx.updated_version = tree_name, tree_version, None
-    from tools.g1.monitor import LiveMonitor
-
     for impl, path in (env.get("monitors") or {}).items():
-        if path:
+        if path:  # the runtime monitor is optional (skillwatch), loaded only when one is set
+            from graft.monitor import LiveMonitor
+
             ctx.monitors[impl] = LiveMonitor(path)
     if env.get("start", "dock") == "dock":
         place_at_dock(st)

@@ -1,10 +1,10 @@
-"""Convert collected G1 episodes (tools.g1.collect) into a LeRobot dataset for SmolVLA.
+"""Convert collected G1 episodes (graft.collect) into a LeRobot dataset for SmolVLA.
 
 Only successful episodes are kept (filtered imitation). Features: head and wrist camera
 (256 x 256 video), observation.state = 10-D TCP pose + closure, action = 10-D TCP target +
 closure, fps 10, task "put the bowl on the plate".
 
-    sims/.venv-lerobot/bin/python -m tools.g1.to_lerobot --raw data/g1_vla/train_human \
+    uv run python -m graft.to_lerobot --raw data/g1_vla/train_human \
         --out data/g1_vla/lerobot_human --repo-id local/g1_bowl_plate_tcp
 """
 
@@ -18,7 +18,8 @@ from pathlib import Path
 import imageio.v3 as iio
 import numpy as np
 from lerobot.datasets.lerobot_dataset import LeRobotDataset
-from tools.g1 import sim as S
+
+from graft import sim as S
 
 TASK = "put the bowl on the plate"
 NAMES = ["x", "y", "z", "r11", "r21", "r31", "r12", "r22", "r32", "closure"]

@@ -19,7 +19,8 @@ from pathlib import Path
 
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
-from tools.g1 import sim as S
+
+from graft import sim as S
 
 RIM_R, RIM_DZ = 0.047, 0.038  # LIBERO akita bowl rim radius and height above its origin
 PLACE_CLEAR = 0.012  # bowl origin above the plate origin when set down

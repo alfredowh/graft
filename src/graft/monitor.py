@@ -7,10 +7,10 @@ bowl, i.e. the grasp-assist state); calls are cut at the hand's close / open com
 runs share one call structure. skillwatch (sibling package, numpy only) is imported read-only.
 
     # fit an envelope on nominal successful runs of one policy (calibration seeds 2000+)
-    MUJOCO_GL=egl sims/.venv-lerobot/bin/python -m tools.g1.monitor fit --policy code \
+    MUJOCO_GL=egl uv run python -m graft.monitor fit --policy code \
         --seeds 2000-2039 --alpha 0.1 --out data/g1_monitor/code
     # score it on held-out nominal runs and injected failures
-    MUJOCO_GL=egl sims/.venv-lerobot/bin/python -m tools.g1.monitor score --policy code \
+    MUJOCO_GL=egl uv run python -m graft.monitor score --policy code \
         --model data/g1_monitor/code/model.json --seeds 3000-3029 --out data/g1_monitor/code_score
 """
 
@@ -22,14 +22,22 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from tools.g1 import experts as E
-from tools.g1 import sim as S
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "skillwatch" / "src"))
-from skillwatch.envelope import EnvelopeLayer, NominalModel  # noqa: E402
-from skillwatch.monitor import Monitor  # noqa: E402
-from skillwatch.trace import Call, Episode, Label, Step, call_keys  # noqa: E402
+from graft import experts as E
+from graft import sim as S
+from graft.paths import SKILLWATCH
+
+if SKILLWATCH:  # optional package, not on PyPI: point GRAFT_SKILLWATCH at its src folder
+    sys.path.insert(0, SKILLWATCH)
+try:
+    from skillwatch.envelope import EnvelopeLayer, NominalModel
+    from skillwatch.monitor import Monitor
+    from skillwatch.trace import Call, Episode, Label, Step, call_keys
+except ImportError as exc:  # trees without a monitor never import this module
+    raise ImportError(
+        "the runtime monitor needs the skillwatch package: set GRAFT_SKILLWATCH to its src "
+        "folder, or run trees without a monitor model"
+    ) from exc
 
 DT = 1.0 / S.CTRL_HZ
 ANCHOR_STEPS = 5
@@ -281,7 +289,7 @@ def score_one(job: tuple, model_path: str, policy: str, vla=None) -> dict:
 
 
 def main() -> None:
-    from tools.g1.collect import parse_range
+    from graft.collect import parse_range
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("cmd", choices=["fit", "score"])
@@ -302,7 +310,7 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     vla = None
     if args.policy == "vla":
-        from tools.g1.vla import VLAPolicy
+        from graft.vla import VLAPolicy
 
         vla = VLAPolicy(args.vla)
     seeds = parse_range(args.seeds)

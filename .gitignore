@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+data/
+third_party/libero_assets
+*.mp4
+.pytest_cache/
+.ruff_cache/
+docs/dev/
+third_party/LIBERO

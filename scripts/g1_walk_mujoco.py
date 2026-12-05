@@ -6,7 +6,7 @@ but without the interactive viewer. Follows a schedule of velocity commands, mea
 base tracks each one, detects falls (pelvis below 0.5 m), and writes walk.mp4, steps.jsonl and
 summary.json. Nothing is trained. Runs in its own venv:
 
-    MUJOCO_GL=egl sims/.venv-g1/bin/python tools/g1_walk_mujoco.py --out data/g1_walk/check01
+    MUJOCO_GL=egl uv run python scripts/g1_walk_mujoco.py --out data/g1_walk/check01
 
 Run it from the ANTS repo root.
 """
@@ -23,7 +23,8 @@ import numpy as np
 import torch
 import yaml
 
-ROOT = Path("sims/unitree_rl_gym")
+from graft.paths import UNITREE_RL_GYM as ROOT
+
 # (duration s, [vx m/s, vy m/s, yaw rate rad/s]): stand, walk, faster, turn, sideways, back, stop
 SCHEDULE = [
     (2.0, [0.0, 0.0, 0.0]),

@@ -1,14 +1,9 @@
 """Behavior tree library: versions by structure, diffs, runs per version, and the tree update an
 escalation makes (saved recovery inserted before 'escalate')."""
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # repo-level tools/ (not in src/)
-
-from tools.g1 import bt_catalog as C  # noqa: E402
-from tools.g1 import failure_cases as F  # noqa: E402
-from tools.g1 import tree_library as TL  # noqa: E402
+from graft import bt_catalog as C  # noqa: E402
+from graft import failure_cases as F  # noqa: E402
+from graft import tree_library as TL  # noqa: E402
 
 
 def test_versions_follow_structure_not_ids(tmp_path, monkeypatch):

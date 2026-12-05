@@ -1,10 +1,10 @@
-"""Run the G1 failure-case catalog (tools/g1/failure_cases.py) against tree versions and log a
+"""Run the G1 failure-case catalog (src/graft/failure_cases.py) against tree versions and log a
 case x tree table: how each failure mode ends (main skill, recovered, escalated, false done).
 
 Each run is the studio runtime (`bt_spec.run_spec`) headless, logged like a studio run, so any
 cell can be opened and replayed. No model tokens are spent (code program, local SmolVLA).
 
-    MUJOCO_GL=egl sims/.venv-lerobot/bin/python -m tools.g1.failure_catalog \
+    MUJOCO_GL=egl uv run python -m graft.failure_catalog \
         --trees code_v1 code_v2 smolvla_v2 --out data/g1_studio/catalog/v1_v2
 
 Re-running with the same --out skips cells that already have a result (resume).
@@ -18,11 +18,11 @@ import multiprocessing as mp
 import time
 from pathlib import Path
 
-from tools.g1 import failure_cases as F
+from graft import failure_cases as F
 
 
 def one(job: dict) -> dict:
-    from tools.g1 import bt_spec as R
+    from graft import bt_spec as R
 
     out = Path(job["dir"])
     base = {"case": job["case"], "tree": job["tree"], "seed": job["seed"], "dir": job["dir"]}
@@ -172,7 +172,7 @@ def main() -> None:
     bad = [t for t in args.trees if t not in F.TREES]
     if bad:
         raise SystemExit(f"unknown trees {bad}; built-in: {list(F.TREES)}")
-    from tools.g1 import bt_catalog as C
+    from graft import bt_catalog as C
 
     for rid in args.add_saved:  # edited trees: registered here and passed to every worker
         spec = C.deliver_tree("code", ["twin_code", f"saved:{rid}", "reset_code"])

@@ -1,13 +1,8 @@
 """G1 cell studio catalog: templates run, unbuilt blocks are rejected, the XML exports."""
 
-import importlib.util
 import xml.etree.ElementTree as ET
-from pathlib import Path
 
-_PATH = Path(__file__).resolve().parents[2] / "tools" / "g1" / "bt_catalog.py"
-_spec = importlib.util.spec_from_file_location("bt_catalog", _PATH)
-C = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(C)
+from graft import bt_catalog as C
 
 
 def test_templates_validate():

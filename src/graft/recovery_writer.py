@@ -2,9 +2,9 @@
 
 Input: the camera twin's estimate (as look() returns it), what was tried and how it failed, the
 latest head-camera image, and, on a retry, the previous program with its rehearsal result.
-Output: one Python program for tools/g1/recovery_api.py. Nothing here moves the robot: the
+Output: one Python program for src/graft/recovery_api.py. Nothing here moves the robot: the
 behavior tree rehearses the program in the twin first and only runs it on the robot if the
-rehearsal succeeds (tools/g1/bt_spec.py, GeneratedRecoveryLeaf).
+rehearsal succeeds (src/graft/bt_spec.py, GeneratedRecoveryLeaf).
 
 Every request is cached by content (a rerun with the same inputs is free) and logged with its
 tokens and cost to data/g1_studio/claude/ledger.jsonl. A hard budget over the whole ledger
@@ -22,7 +22,7 @@ import re
 import time
 from pathlib import Path
 
-from tools.g1.recovery_api import API_DOC
+from graft.recovery_api import API_DOC
 
 MODEL = "claude-opus-5-5"
 USD_PER_MTOK = {"input": 4.0, "output": 20.0}  # claude-opus-5-5, first-party API
@@ -133,7 +133,7 @@ def write(
 ) -> dict:
     """One Claude request (or a cache hit). Returns {code, plan, text, usage, usd, cached,
     request_id, error}. Refuses (error) when the budget is spent."""
-    from tools.g1 import sim as S
+    from graft import sim as S
 
     system = system_prompt(S.GRIP)
     messages = build_messages(situation, image_png, retry)

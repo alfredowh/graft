@@ -2,7 +2,7 @@
 commanded orientation, and how far each arm joint travels. A hand that "spins" shows up as a turn
 much larger than needed (grip D is ~172 deg from fingers down) or a large lag.
 
-    MUJOCO_GL=egl sims/.venv-lerobot/bin/python -m tools.g1.motion_check --grip wall_normal \
+    MUJOCO_GL=egl uv run python -m graft.motion_check --grip wall_normal \
         --seeds 1000 1001 1002
 """
 
@@ -12,8 +12,9 @@ import argparse
 
 import numpy as np
 from scipy.spatial.transform import Rotation
-from tools.g1 import experts as E
-from tools.g1 import sim as S
+
+from graft import experts as E
+from graft import sim as S
 
 
 def _deg(A: np.ndarray, B: np.ndarray) -> float:

@@ -21,18 +21,14 @@ Simplifications (logged in every episode's metadata):
 from __future__ import annotations
 
 import math
-import sys
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import mujoco
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
-import g1_stations as st  # noqa: E402
+from graft import stations as st
+from graft.paths import SCANNED_OBJECTS as LIBERO_ASSETS
 
-LIBERO_ASSETS = ROOT / "ASPIRE/third_party/LIBERO-PRO/libero/libero/assets/stable_scanned_objects"
 TABLE_H = 0.72
 TABLE_X = 0.42  # table centre, metres in front of the pelvis
 STAND_Z = 0.76  # pelvis height while manipulating
@@ -146,10 +142,10 @@ def sample_recovery_layout(rng: np.random.Generator) -> Layout:
 def build_scene(
     layout: Layout, extra_objects: list[dict] | None = None, cell: list[dict] | None = None
 ) -> mujoco.MjSpec:
-    """The cell. `cell` lists the workstations and their tasks (tools/g1/tasks.py); None is the
+    """The cell. `cell` lists the workstations and their tasks (src/graft/tasks.py); None is the
     original one-table bowl-to-plate cell (unchanged, so the SmolVLA cameras see the training
     scene)."""
-    from tools.g1 import tasks as K  # tasks builds on this module
+    from graft import tasks as K  # tasks builds on this module
 
     cell = K.normalize_cell(cell)
     bowl_ws = next((w for w in cell if w["task"] == "bowl_to_plate"), None)
@@ -494,7 +490,7 @@ class Station:
         extra_objects: list[dict] | None = None,
         cell: list[dict] | None = None,
     ):
-        from tools.g1 import tasks as K
+        from graft import tasks as K
 
         self.layout = layout
         self.cell = K.normalize_cell(cell)

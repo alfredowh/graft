@@ -1,17 +1,17 @@
 """Library of saved recovery programs: a generated program that worked, kept so any behavior tree
 can reuse it without asking the writer again (the skill library idea, D2/D18, for the G1 cell).
 
-    data/g1_studio/recoveries/<id>/code.py     the program (tools/g1/recovery_api.py API)
+    data/g1_studio/recoveries/<id>/code.py     the program (src/graft/recovery_api.py API)
     data/g1_studio/recoveries/<id>/meta.json   where it came from, cost, rehearsal, status
 
 Status: "candidate" (saved automatically after it passed a twin rehearsal and ran on the robot)
 or "admitted" (passed the catalog gate: no case worse than the tree without it, at least one
 better; `admit` records the gate run). Standard library only (the studio and the tests import it).
 
-    uv run python -m tools.g1.recoveries list
-    uv run python -m tools.g1.recoveries show <id>
-    uv run python -m tools.g1.recoveries save --run RUN_DIR --file recovery_02.py --name clear_plate
-    uv run python -m tools.g1.recoveries admit <id> --gate data/g1_studio/catalog/<run>
+    uv run python -m graft.recoveries list
+    uv run python -m graft.recoveries show <id>
+    uv run python -m graft.recoveries save --run RUN_DIR --file recovery_02.py --name clear_plate
+    uv run python -m graft.recoveries admit <id> --gate data/g1_studio/catalog/<run>
 """
 
 from __future__ import annotations

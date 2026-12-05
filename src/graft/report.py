@@ -1,6 +1,6 @@
 """Collect the G1 showcase results (logged runs only) into one JSON + assets for the report page.
 
-    sims/.venv-lerobot/bin/python -m tools.g1.report --out data/g1_report
+    uv run python -m graft.report --out data/g1_report
 
 Reads: data/g1_vla (collection, datasets, training logs, evals), data/g1_monitor (fit, score),
 data/g1_deploy (deployment matrix), data/g1_bt/<showcase> (tree, timeline, twin snapshots, video).
@@ -89,8 +89,8 @@ def clip_table() -> list[dict]:
 
 def bump_map() -> dict:
     """Where each scored bump left the bowl, against the layout box the skills were trained on."""
-    from tools.g1 import sim as S
-    from tools.g1.monitor import score_jobs
+    from graft import sim as S
+    from graft.monitor import score_jobs
 
     out = {"box": {"x": [0.30, 0.38], "y": [-0.27, -0.16]}, "runs": {}}
     for name in ("vla_score", "vla_v2_score", "code_score"):

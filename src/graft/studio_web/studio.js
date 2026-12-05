@@ -1,5 +1,5 @@
 /* G1 Cell Studio front end: Blockly editor built from the server's block catalog, live run view.
-   Spec format and catalog: tools/g1/bt_catalog.py. Server: tools/g1/cell_studio.py. */
+   Spec format and catalog: src/graft/bt_catalog.py. Server: src/graft/cell_studio.py. */
 "use strict";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -1277,7 +1277,7 @@ function bindHeader() {
 
 // ---------------------------------------------------------------- start
 // ---------------------------------------------------------------- failure-case catalog (FMEA)
-// Cases come from tools/g1/failure_cases.py; cell values only from a logged catalog run.
+// Cases come from src/graft/failure_cases.py; cell values only from a logged catalog run.
 const VERDICT_CLASS = { false_done: "bad", error: "err", escalated: "warn", false_reject: "warn", recovered: "ok", main: "ok" };
 async function loadFailureCases() {
   try { S.fc = await (await fetch("/api/failure_cases")).json(); } catch (e) { S.fc = null; }

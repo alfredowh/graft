@@ -9,9 +9,9 @@ every run is logged against the version it used. A tree can be loaded back by na
 
 Standard library only (the studio, the runtime and the tests import it).
 
-    uv run python -m tools.g1.tree_library list
-    uv run python -m tools.g1.tree_library history <name>
-    uv run python -m tools.g1.tree_library show <name> [--version N]
+    uv run python -m graft.tree_library list
+    uv run python -m graft.tree_library history <name>
+    uv run python -m graft.tree_library show <name> [--version N]
 """
 
 from __future__ import annotations

@@ -1,12 +1,12 @@
-"""Run a tree from the library (tools/g1/tree_library.py) on failure cases, one after another,
+"""Run a tree from the library (src/graft/tree_library.py) on failure cases, one after another,
 always with the tree's latest version: when an escalation writes a new recovery, the next case
 already runs the updated tree. Each run is a studio run folder (replay it in the studio).
 
-    MUJOCO_GL=egl sims/.venv-lerobot/bin/python -m tools.g1.run_tree --tree bowl_cell \
+    MUJOCO_GL=egl uv run python -m graft.run_tree --tree bowl_cell \
         --init-from code_v2 --cases F26 F25 F27 F28 --grip wall_normal --escalation generate
 
 --escalation generate asks Claude (paid, Anthropic API) when every recovery failed; budget in
-tools/g1/recovery_writer.py (G1_CLAUDE_MAX_USD, G1_CLAUDE_MAX_TOKENS).
+src/graft/recovery_writer.py (G1_CLAUDE_MAX_USD, G1_CLAUDE_MAX_TOKENS).
 """
 
 from __future__ import annotations
@@ -16,8 +16,8 @@ import json
 import time
 from pathlib import Path
 
-from tools.g1 import failure_cases as F
-from tools.g1 import tree_library as TL
+from graft import failure_cases as F
+from graft import tree_library as TL
 
 RUNS = Path("data/g1_studio/runs")
 
@@ -37,7 +37,7 @@ def main() -> None:
     ap.add_argument("--escalation", default="ask", choices=["ask", "generate", "ask_or_generate"])
     ap.add_argument("--no-video", action="store_true")
     a = ap.parse_args()
-    from tools.g1 import bt_spec as R
+    from graft import bt_spec as R
 
     try:
         TL.load(a.tree)

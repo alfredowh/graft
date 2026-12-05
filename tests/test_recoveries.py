@@ -1,13 +1,8 @@
 """Saved recovery programs: library round trip, the saved-recovery skill, and trees that use it.
 The program runtime and the Claude writer need MuJoCo / the API and are exercised by runs."""
 
-import sys
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # repo-level tools/ (not in src/)
-
-from tools.g1 import bt_catalog as C  # noqa: E402
-from tools.g1 import recoveries as L  # noqa: E402
+from graft import bt_catalog as C  # noqa: E402
+from graft import recoveries as L  # noqa: E402
 
 
 def test_save_load_list_and_skill(tmp_path, monkeypatch):

@@ -23,7 +23,7 @@ from xml.sax.saxutils import quoteattr
 
 OBJECTS = ["bowl", "plate"]
 LOCATIONS = ["workstation", "workstation_2", "dock"]
-# task objects of the other workstation tasks (tools/g1/tasks.py; kept here as plain lists so this
+# task objects of the other workstation tasks (src/graft/tasks.py; kept here as plain lists so this
 # module stays standard library)
 PACK_ITEMS = ["butter", "cream_cheese", "chocolate_pudding"]
 DRAWER_PART = "cookies"
@@ -160,7 +160,7 @@ TOOLS: list[dict] = [
         "doc": "Claude (claude-opus-5-5) writes a new recovery program from the latest twin, what "
         "was tried and the head-camera image. It is rehearsed in a twin first and runs on the "
         "robot only if the rehearsal finishes the task; a failed rehearsal goes back to Claude. "
-        "Paid API: budget in tools/g1/recovery_writer.py.",
+        "Paid API: budget in src/graft/recovery_writer.py.",
     },
     {
         "id": "saved_recovery",
@@ -775,7 +775,7 @@ def deliver_tree(
     main_skill["children"][0]["params"]["monitor"] = monitor
     kids = [main_skill]
     for r in recoveries if recoveries is not None else ["twin_code"]:
-        if r.startswith("saved:"):  # a saved recovery program (tools/g1/recoveries.py)
+        if r.startswith("saved:"):  # a saved recovery program (src/graft/recoveries.py)
             kids.append(saved_skill_node(r.split(":", 1)[1]))
         else:
             kids.append(skill_node(rec_skill[r]))
@@ -1103,7 +1103,7 @@ def to_btcpp_xml(spec: dict, tree_id: str = "Main") -> str:
 
 
 def catalog() -> dict:
-    from tools.g1 import recoveries  # saved programs appear as recovery skills (read each call)
+    from graft import recoveries  # saved programs appear as recovery skills (read each call)
 
     return {
         "tools": TOOLS,

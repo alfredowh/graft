@@ -5,7 +5,7 @@ head and wrist camera frames (256 x 256), the measured 10-D state, and the succe
 Writes per episode `ep_XXXXX.npz` (low-dim) + `ep_XXXXX_head.mp4` / `_wrist.mp4`, and an
 `episodes.jsonl` index. Parallel workers (one MuJoCo + EGL renderer each).
 
-    MUJOCO_GL=egl sims/.venv-lerobot/bin/python -m tools.g1.collect --expert human \
+    MUJOCO_GL=egl uv run python -m graft.collect --expert human \
         --clips data/hurobo_e1/demos_marker_0.06 --seeds 0-11 --out data/g1_vla/raw_human
 """
 
@@ -19,8 +19,9 @@ from pathlib import Path
 
 import imageio
 import numpy as np
-from tools.g1 import experts as E
-from tools.g1 import sim as S
+
+from graft import experts as E
+from graft import sim as S
 
 
 def parse_range(s: str) -> list[int]:

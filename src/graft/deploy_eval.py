@@ -4,7 +4,7 @@ For each held-out layout seed, runs the full tree (walk in, skill, check, recove
 walk back) with no video and records the outcome from the log: final truth, which branch
 succeeded, whether a person was asked, robot time. Parallel over seeds.
 
-    MUJOCO_GL=egl sims/.venv-lerobot/bin/python -m tools.g1.deploy_eval --main code \
+    MUJOCO_GL=egl uv run python -m graft.deploy_eval --main code \
         --recoveries twin_code reset_code --disturb slip --seeds 1000-1019 \
         --out data/g1_deploy/code_slip
 """
@@ -17,8 +17,9 @@ import multiprocessing as mp
 from pathlib import Path
 
 import numpy as np
-from tools.g1 import bt as B
-from tools.g1 import sim as S
+
+from graft import bt as B
+from graft import sim as S
 
 
 def one(job: dict) -> dict:
@@ -70,7 +71,7 @@ def _one(job: dict) -> dict:
         vla_recovery_path=job.get("vla_recovery"),
     )
     if job["monitor"]:
-        from tools.g1.monitor import LiveMonitor
+        from graft.monitor import LiveMonitor
 
         ctx.monitor = LiveMonitor(job["monitor"])
     root = B.build_tree(ctx, job["main"], job["recoveries"])
@@ -102,7 +103,7 @@ def _one(job: dict) -> dict:
 
 
 def main() -> None:
-    from tools.g1.collect import parse_range
+    from graft.collect import parse_range
 
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--main", choices=["code", "vla"], default="code")
