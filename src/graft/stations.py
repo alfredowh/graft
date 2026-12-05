@@ -1,6 +1,6 @@
 """G1 humanoid walks from station A to station B with a deterministic gait (no learning).
 
-Visual-first prototype for the ANTS humanoid showcase. One MuJoCo scene: a room with two work
+Visual-first prototype of the GRAFT G1 cell. One MuJoCo scene: a room with two work
 stations (table A with a box, table B with a bin). The walk is fully deterministic:
 
 1. route: step back from table A, turn toward B, walk, turn to face table B, step in;
@@ -15,7 +15,7 @@ trades balance physics for visuals and determinism on purpose; summary.json says
 
     MUJOCO_GL=egl uv run python -m graft.stations --out data/g1_stations/walk02
 
-Writes walk.mp4 (tracking view), overview.png, steps.jsonl and summary.json. Run from the ANTS root.
+Writes walk.mp4 (tracking view), overview.png, steps.jsonl and summary.json. Run from the repo root.
 """
 
 from __future__ import annotations

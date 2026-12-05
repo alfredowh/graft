@@ -1,10 +1,10 @@
 # G1 humanoid cell (prototype)
 
-A second embodiment for ANTS: a Unitree G1 humanoid (29 DoF, Dex3 hands) in one MuJoCo scene walks
+The first robot in GRAFT: a Unitree G1 humanoid (29 DoF, Dex3 hands) in one MuJoCo scene walks
 from a dock to a work station, puts a bowl on a plate, and walks back. Skills are blocks in a
 behavior tree (code program or SmolVLA), failures are caught by the skillwatch monitor, and the
-robot recovers through a camera twin of the cell. All tools live in `src/graft/` and run in the
-separate venv `sims/.venv-lerobot` (run book: experiment `g1_showcase`, commands `g1.*`).
+robot recovers through a camera twin of the cell. All tools live in `src/graft/` and run with
+`uv run` from the repo root (SmolVLA parts need `uv sync --group vla` plus LeRobot).
 
 **Prototype, not a released skill.** See Simplifications; every number below comes from logged runs
 under `data/` (paths given).
@@ -28,7 +28,7 @@ under `data/` (paths given).
 ## Decisions
 
 - **MuJoCo, not Isaac Sim:** Isaac Sim needs about 25-30 GB disk (49 GB were free) and a 16 GB GPU
-  already shared with SAM 3 and cuRobo; MuJoCo runs physics on the CPU and matches the rest of ANTS.
+  already shared with SAM 3 and cuRobo; MuJoCo runs physics on the CPU.
 - **Deterministic locomotion:** footsteps + detour + whole-body IK (mink); no learned walking.
 - **TCP action space:** controlling the TCP (pinch point) instead of the wrist origin removed 4-5 cm
   placement errors when the wrist hit joint limits, and a TCP pose is embodiment-neutral.
@@ -110,7 +110,7 @@ the check sees it 20.6 cm from the plate, the twin rehearses a recovery program,
 ## G1 Cell Studio
 
 `MUJOCO_GL=egl uv run python -m graft.cell_studio --port 8800`, then open
-http://localhost:8800 (run book: experiment `g1_studio`, commands `g1.studio`, `g1.bt_spec`).
+http://localhost:8800 for GRAFT Studio or http://localhost:8800/cell/ for the full Cell Studio below.
 
 - **Left, define:** task (bowl to plate, go to workstation), environment (layout seed, robot starts at
   the dock or the workstation, real-time or fast), a quick builder for main
