@@ -307,7 +307,7 @@ def build_scene(
     # with it, so runs that never grasp it are unchanged
     welds = graspable + (["plate"] if bowl_ws else [])
     for obj in welds:
-        if obj != "plate":
+        if obj not in ("plate", "bowl"):  # the bowl: collision bits below
             for body in hand:
                 spec.add_exclude(bodyname1=body, bodyname2=obj)
         spec.add_equality(
@@ -319,6 +319,20 @@ def build_scene(
             active=False,
             solref=[0.01, 1.0],
         )
+    if bowl_ws:
+        # hand vs bowl: collision bits instead of a body exclude (which cannot be switched at run
+        # time). Hand geoms bit 2 only, the bowl bit 1 only, every other colliding geom bits 1+2:
+        # the hand passes through the bowl unless Station.set_bowl_contact(True) adds bit 2 to it
+        # (push moves of recovery programs); every other contact pair is unchanged
+        for geom in spec.geoms:
+            if geom.contype == 0 and geom.conaffinity == 0:
+                continue
+            body = geom.parent.name
+            if body in hand:
+                geom.contype = geom.conaffinity = HAND_BIT
+            elif body != "bowl":
+                geom.contype |= HAND_BIT
+                geom.conaffinity |= HAND_BIT
     # pin the scene statistics (extent sets shadow-map scale and clip planes) to the no-decor scene,
     # so the policy cameras render byte-identically with or without the decor
     stat = spec.compile().stat
@@ -327,6 +341,7 @@ def build_scene(
     return spec
 
 
+HAND_BIT = 2  # collision bit of the right hand; the bowl gets it only while pushed (build_scene)
 BOWL_RIM_R, BOWL_RIM_DZ = 0.047, 0.038  # rim circle radius and height above the bowl origin
 PLATE_RIM_R, PLATE_RIM_DZ = 0.063, 0.014  # plate edge ring (mesh radius 0.069, height 0.017)
 BOWL_LIP_DZ = 0.053  # top of the bowl mesh above its origin
@@ -502,6 +517,12 @@ class Station:
             if m.equality(e).name.startswith("grasp")
         }
         self.eq_id = self.grasp_eq.get("bowl", -1)
+        self.bowl_geoms = (
+            [g for g in range(m.ngeom) if m.geom_bodyid[g] == self.bowl_id and m.geom_contype[g]]
+            if has_bowl
+            else []
+        )
+        self.bowl_contact = False  # the open hand pushes the bowl (push moves only)
         self.held: str | None = None  # name of the held object
         self.grasped = False
         self.grasp_blocked = False
@@ -661,6 +682,17 @@ class Station:
     def rest_arm(self) -> np.ndarray:
         """Arm joints of the resting pose (the fingers-down home unless set_rest chose grip D)."""
         return self.home_q() if self.rest_q is None else self.rest_q.copy()
+
+    def set_bowl_contact(self, on: bool) -> None:
+        """Let the right hand touch the bowl (on: it can push or drag it) or pass through it
+        (off, the default; the grasp assist then holds it without finger contact)."""
+        on = bool(on) and self.held != "bowl"
+        m, bits = self.model, 1 | (HAND_BIT * on)
+        for g in self.bowl_geoms:
+            m.geom_contype[g] = m.geom_conaffinity[g] = bits
+        # MuJoCo also prefilters body pairs by the OR of their geoms' bits (compiled)
+        m.body_contype[self.bowl_id] = m.body_conaffinity[self.bowl_id] = bits
+        self.bowl_contact = on
 
     def fk(self, q_arm: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """TCP position (base frame) and wrist rotation for right-arm joints (robot not moved)."""

@@ -56,6 +56,10 @@ grip_pose(bowl_origin, at=None) -> {"xyz", "R"}
     turn the hand on the way (the bowl only turns about its own vertical axis).
 move(xyz, tilt=..., steps=..., R=None)
     R (3x3 list, optional) replaces fingers-down + tilt with an explicit wrist rotation.
+push(xyz, tilt=..., steps=12, R=None)
+    Like move(), but the open hand touches the bowl during the move, so it can slide or drag the
+    bowl without grasping it (e.g. fingertips down behind its far side, then move toward the
+    robot). Go slowly (about 5 mm per step). While the hand holds something it is a plain move.
 close_hand(steps=4), open_hand(steps=4)
     Close or open the hand (pinch). Closing grasps an object if the pinch point is within 2.5 cm
     of one of its grasp features (see below); opening releases it.
@@ -76,7 +80,8 @@ Grasp features (a grasp assist locks the object to the hand when the closed pinc
 - plate: any point of its edge ring (radius 0.063 around its centre, 0.014 above its base,
   in the plate's own frame, so also when it is tilted); the hand does collide with the plate;
 - box-like objects: the centre of the top face.
-The hand never collides with the object it is grasping; it does collide with everything else.
+The hand passes through the bowl (except during push()) and through graspable boxes; it does
+collide with the plate, the table and everything else.
 """
 
 ALLOWED_BUILTINS = {
@@ -166,6 +171,13 @@ class ProgramRun:
                 int(steps),
                 None if R is None else [[float(v) for v in row] for row in R],
             ),
+            "push": lambda xyz, tilt=(0.0, 0.0, 0.0), steps=12, R=None: self._call(
+                "push",
+                [float(v) for v in xyz],
+                [float(v) for v in tilt],
+                int(steps),
+                None if R is None else [[float(v) for v in row] for row in R],
+            ),
             "grip_pose": lambda bowl_origin, at=None: self._call(
                 "grip", [float(v) for v in bowl_origin]
             ),
@@ -232,8 +244,9 @@ def drive(run: ProgramRun, station: S.Station, perceive, on_step=None, max_steps
             run.reply(Abort(f"step budget of {max_steps} used"))
             continue
         p0, R0 = station.tcp_pose()
-        if kind == "move":
+        if kind in ("move", "push"):
             xyz, tilt, n, Rx = args
+            station.set_bowl_contact(kind == "push")
             target = np.array(xyz)
             if Rx is not None:
                 Rt = np.array(Rx)
@@ -254,6 +267,7 @@ def drive(run: ProgramRun, station: S.Station, perceive, on_step=None, max_steps
                 s = u * u * (3 - 2 * u)
                 step(p0 + (target - p0) * s, slerp([s]).as_matrix()[0], closure)
                 yield
+            station.set_bowl_contact(False)
             run.reply(None)
         elif kind == "grip":
             pinch, R = S.wall_normal_grip(station, np.array(args[0]))
