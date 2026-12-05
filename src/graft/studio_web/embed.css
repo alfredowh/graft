@@ -1,0 +1,39 @@
+/* Injected into the Cell Studio page served at /cell/ (cell_studio.py), which GRAFT Studio embeds.
+   The Deploy view sets <html data-focus="bt|live|rehearse"> to show one part of the page; without
+   data-focus the page looks exactly like the standalone G1 studio. The Deploy view answers
+   escalations itself, so the page's own help dialog stays hidden while embedded. */
+html[data-focus] .top, html[data-focus] .banner, html[data-focus] .left,
+html[data-focus] #askModal { display: none !important; }
+html[data-focus] body { height: 100vh; overflow: hidden; }
+html[data-focus] .grid { display: block !important; height: 100vh !important; }
+
+/* behavior tree: the tree and its timeline fill the frame */
+html[data-focus="bt"] .right { display: none !important; }
+html[data-focus="bt"] .center { height: 100vh; }
+html[data-focus="bt"] .timelineWrap { height: 170px; }
+
+/* live: the robot view large, the head camera and the result beside it */
+html[data-focus="live"] .center { display: none !important; }
+html[data-focus="live"] .right {
+  display: grid !important; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr);
+  grid-auto-rows: min-content; height: 100vh; border: 0; align-content: start;
+}
+html[data-focus="live"] .right .live { grid-column: 1; grid-row: 1 / span 4; }
+html[data-focus="live"] .right .twinView, html[data-focus="live"] .right .liveCtl,
+html[data-focus="live"] .right .runsCard, html[data-focus="live"] .right .twoUp figure:last-child {
+  display: none !important;
+}
+html[data-focus="live"] .right .twoUp { grid-template-columns: 1fr; max-width: 34%; }
+
+/* rehearse: the digital twin, what the camera measured, and the log of the rehearsal */
+html[data-focus="rehearse"] .center { display: none !important; }
+html[data-focus="rehearse"] .right {
+  display: grid !important; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  grid-auto-rows: min-content; height: 100vh; border: 0; align-content: start;
+}
+html[data-focus="rehearse"] .right .live { grid-column: 1; grid-row: 1 / span 4; display: grid; gap: 8px; }
+html[data-focus="rehearse"] .right .robotView { display: none; }
+html[data-focus="rehearse"] .right .twinView { display: block !important; margin: 0; }
+html[data-focus="rehearse"] .right .twinView[hidden] video { display: none; }
+html[data-focus="rehearse"] .right .liveCtl, html[data-focus="rehearse"] .right .runsCard,
+html[data-focus="rehearse"] .right .monitorLive { display: none !important; }

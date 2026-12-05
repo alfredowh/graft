@@ -562,7 +562,7 @@ ENVIRONMENTS = [
         "id": "libero_franka",
         "name": "Franka Panda, LIBERO bowl on plate",
         "enabled": False,
-        "doc": "Runs in the ANTS loop (cap_harness), not wired into this studio.",
+        "doc": "A LIBERO arm scene; needs a robot adapter, not wired into GRAFT yet.",
     },
     {"id": "real_g1", "name": "Real G1", "enabled": False, "doc": "No hardware in this project."},
 ]

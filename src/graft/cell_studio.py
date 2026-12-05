@@ -1,8 +1,9 @@
-"""G1 Cell Studio: define the task, environment and monitor, design the behavior tree by drag and
-drop, and run it live on the MuJoCo G1 cell.
+"""GRAFT Studio server: the studio shell at / and the Cell Studio at /cell/ (define the task,
+environment and monitor, design the behavior tree by drag and drop, run it live on the MuJoCo G1
+cell). The shell drives the Cell Studio in a same-origin iframe.
 
     MUJOCO_GL=egl uv run python -m graft.cell_studio --port 8800
-    # then open http://localhost:8800
+    # then open http://localhost:8800 (studio) or http://localhost:8800/cell/ (full Cell Studio)
 
 A stdlib HTTP server. One worker thread owns MuJoCo, the GL contexts and the SmolVLA models (cached
 across runs); it runs one tree at a time through src/graft/bt_spec.run_spec. The browser gets node
@@ -38,7 +39,26 @@ from graft import sim as S  # noqa: E402
 from graft import tasks as K  # noqa: E402
 
 WEB = Path(__file__).parent / "studio_web"
-STATIC = {"studio.js": "text/javascript", "studio.css": "text/css"}
+STATIC = {
+    "studio.js": "text/javascript",
+    "studio.css": "text/css",
+    "shell.js": "text/javascript",
+    "shell.css": "text/css",
+}
+# GRAFT Studio embeds the Cell Studio with <html data-focus="bt|live|rehearse">: one part shown
+_FOCUS = (
+    "<script>(function(){var f=new URLSearchParams(location.search).get('focus');"
+    "if(f)document.documentElement.dataset.focus=f;})();</script>"
+)
+
+
+def cell_page() -> bytes:
+    """The Cell Studio page with the embed stylesheet (inactive unless ?focus= is set)."""
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    css = (WEB / "embed.css").read_text(encoding="utf-8")
+    return html.replace("</head>", f"<style id='embed'>{css}</style>{_FOCUS}\n</head>", 1).encode()
+
+
 DATA = Path("data")
 RUNS = DATA / "g1_studio" / "runs"
 TREES = DATA / "g1_studio" / "trees"
@@ -351,7 +371,9 @@ def make_handler(state: State):
             if not path.is_file():
                 self._json({"error": "not found"}, 404)
                 return
-            body = path.read_bytes()
+            self._bytes(path.read_bytes(), ctype)
+
+        def _bytes(self, body: bytes, ctype: str) -> None:
             self.send_response(200)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
@@ -367,7 +389,14 @@ def make_handler(state: State):
             u = urlparse(self.path)
             q = parse_qs(u.query)
             if u.path in ("/", "/index.html"):
-                return self._file(WEB / "index.html", "text/html; charset=utf-8")
+                return self._file(WEB / "shell.html", "text/html; charset=utf-8")
+            if u.path in ("/cell", "/cell/"):
+                return self._bytes(cell_page(), "text/html; charset=utf-8")
+            if u.path == "/api/usage":
+                from graft.recovery_writer import spent
+
+                usd, tokens = spent()
+                return self._json({"usd": usd, "tokens": tokens})
             if u.path.startswith("/static/") and u.path[8:] in STATIC:
                 return self._file(WEB / u.path[8:], STATIC[u.path[8:]] + "; charset=utf-8")
             if u.path == "/api/catalog":

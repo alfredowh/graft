@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GRAFT Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/shell.css">
+<script>
+try {
+  var t = new URLSearchParams(location.search).get("theme") || localStorage.getItem("graft-studio-theme");
+  document.documentElement.dataset.theme = t === "dark" ? "dark" : "light";
+} catch (e) {}
+</script>
+</head>
+<body>
+<header class="dtop">
+  <svg class="logo" width="26" height="26" viewBox="0 0 24 24" role="img" aria-label="GRAFT" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22V9M12 14l-5-5M12 11l5-5" stroke="#1877F2"/><path d="M12 17l6-3" stroke="#22A06B"/><circle cx="18.5" cy="13.7" r="1.8" fill="#22A06B" stroke="none"/><circle cx="7" cy="9" r="1.6" fill="#1877F2" stroke="none"/><circle cx="17" cy="6" r="1.6" fill="#1877F2" stroke="none"/></svg>
+  <span class="title">GRAFT Studio</span>
+  <span class="sub">agentic behavior trees with tested recovery</span>
+  <span class="grow"></span>
+  <span class="pill" id="d-status">idle</span>
+  <span class="pill" id="d-usage" title="Recovery writer: new model tokens and cost over the whole ledger (cache hits are free)">0 tokens · $0.00</span>
+  <a class="ghost sm" href="/cell/" target="_blank" rel="noopener" title="The full Cell Studio (scene builder, faults, failure catalog, tree library) in its own tab">Open Cell Studio ↗</a>
+</header>
+
+<main class="dgrid">
+  <aside class="dchat" aria-label="Deploy assistant">
+    <section class="fromdev">
+      <div class="k">Main policy</div>
+      <div class="skill"><b id="d-skill">bowl_to_plate</b> <span class="tag ok">deployed</span></div>
+      <p class="hint" id="d-skill-note">A program from your development pipeline. GRAFT runs it inside a behavior tree, watches it, and grafts tested recoveries onto the tree; the policy itself is never retrained.</p>
+    </section>
+    <ol class="msgs" id="d-msgs" aria-live="polite"></ol>
+    <form class="prompt" id="d-form">
+      <textarea id="d-prompt" rows="3" placeholder="What should the robot do? e.g. Put the bowl on the plate at workstation 1, then pack butter and chocolate pudding at workstation 2."></textarea>
+      <div class="prow"><span class="hint">Enter to send · the cell settings open next</span><button class="primary" type="submit">Send</button></div>
+    </form>
+  </aside>
+
+  <section class="dmain">
+    <nav class="dtabs" role="tablist" aria-label="Deploy panels">
+      <button role="tab" data-tab="flow" aria-selected="true">Process flow</button>
+      <button role="tab" data-tab="bt" aria-selected="false">Behavior tree</button>
+      <button role="tab" data-tab="live" aria-selected="false">Live</button>
+      <button role="tab" data-tab="rehearse" aria-selected="false">Rehearse</button>
+    </nav>
+    <div class="panel" id="p-flow" role="tabpanel">
+      <div class="flowhead">
+        <div>
+          <h2>Deployment phase</h2>
+          <p class="hint">Assumes the policy comes from the development phase. Blocks light up only from events of the running tree.</p>
+        </div>
+        <div class="legend"><i class="st idle"></i>waiting <i class="st running"></i>running <i class="st done"></i>done <i class="st failed"></i>failed <i class="st planned"></i>planned</div>
+      </div>
+      <div class="flow" id="d-flow"></div>
+      <div class="detail" id="d-detail"></div>
+    </div>
+    <div class="panel g1" id="p-g1" hidden>
+      <iframe id="g1" title="G1 Cell Studio (embedded)" src="about:blank"></iframe>
+      <div class="g1msg" id="g1msg" hidden></div>
+    </div>
+  </section>
+</main>
+
+<div class="modal" id="d-scene" hidden>
+  <form class="dialog" id="d-scene-form" role="dialog" aria-modal="true" aria-labelledby="d-scene-title">
+    <h3 id="d-scene-title">Set up the cell</h3>
+    <p class="hint" id="d-scene-why">Filled in from your prompt. Change anything, then build the job tree.</p>
+    <div class="fgrid">
+      <label>Robot <select disabled><option>Unitree G1 + Dex3 hands (simulated)</option></select></label>
+      <label>Layout seed <input type="number" id="f-seed" value="1000" min="0" max="99999"></label>
+      <label>Workstation 1 <select id="f-ws1"></select></label>
+      <label>Workstation 2 <select id="f-ws2"></select></label>
+      <fieldset class="order" id="f-order"><legend>Order items</legend></fieldset>
+      <label>Robot starts at <select id="f-start"><option value="workstation">workstation 1</option><option value="dock">dock</option></select></label>
+      <label>Grip <select id="f-grip"><option value="wall_normal">D: wall normal (best in the grip study)</option><option value="production">production (fingers down)</option></select></label>
+      <label>On escalation <select id="f-esc"><option value="ask">ask a person</option><option value="ask_or_generate">ask; no answer → autonomous recovery</option><option value="generate">autonomous recovery (no person)</option></select></label>
+    </div>
+    <details class="adv">
+      <summary>Advanced: failure injection, pace, logging</summary>
+      <div class="fgrid">
+        <label>Unexpected state <select id="f-odd">
+          <option value="">none</option>
+          <option value="box_on_plate">box on the plate (F26)</option>
+          <option value="upside_down">bowl upside down (F25)</option>
+          <option value="plate_on_bowl">plate leaning on the bowl (E1)</option>
+          <option value="bowl_on_plate_upside">bowl upside down on the plate (E2)</option>
+        </select></label>
+        <label>Pace <select id="f-pace"><option value="realtime">real time</option><option value="max">as fast as possible</option></select></label>
+        <label>Tree name <input id="f-tree" value="deploy_cell"></label>
+        <label class="check"><input type="checkbox" id="f-hd"> HD video</label>
+      </div>
+      <p class="hint">Scheduled and live faults (slip, push, move) are in the full Cell Studio.</p>
+    </details>
+    <div class="btns"><button type="button" class="ghost" id="f-cancel">Cancel</button><button type="submit" class="primary">Build job tree and run</button></div>
+  </form>
+</div>
+
+<script src="/static/shell.js"></script>
+</body>
+</html>
