@@ -26,8 +26,7 @@ Rules that follow from the design:
 - `uv run python -m graft.assets fetch` once for the object meshes; `git submodule update --init`
   for `third_party/unitree_rl_gym`.
 - Rendering needs `MUJOCO_GL=egl` (or `osmesa` without a GPU).
-- Optional: `uv sync --group vla` for SmolVLA and the walking-policy check; skillwatch for the
-  runtime monitor via `GRAFT_SKILLWATCH`.
+- Optional: `uv sync --group vla` for SmolVLA and the walking-policy check.
 
 ## Commands
 
@@ -42,7 +41,8 @@ Run lint and tests before every commit and report the real result.
 
 ## Layout
 
-- `src/graft/` package; `src/graft/studio_web/` studio pages
+- `src/graft/` package; `src/graft/studio_web/` studio pages; `src/skillwatch/` runtime monitor
+  (numpy only, usable on its own, CLI `uv run skillwatch`)
 - `tests/` pytest; `scripts/` standalone checks; `dev/` experiment scripts (not part of the API)
 - `docs/` final docs; `docs/images/` figures; `docs/dev/` local notes (gitignored, never linked)
 - `data/` runs and models (gitignored); `third_party/` submodules and fetched assets

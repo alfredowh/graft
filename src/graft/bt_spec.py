@@ -1225,7 +1225,7 @@ def run_spec(
     ctx.spec, ctx.escalation = spec, escalation
     ctx.tree_name, ctx.tree_version, ctx.updated_version = tree_name, tree_version, None
     for impl, path in (env.get("monitors") or {}).items():
-        if path:  # the runtime monitor is optional (skillwatch), loaded only when one is set
+        if path:  # skillwatch envelope monitor, loaded only when a tree uses one
             from graft.monitor import LiveMonitor
 
             ctx.monitors[impl] = LiveMonitor(path)

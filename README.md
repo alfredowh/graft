@@ -15,7 +15,9 @@ GRAFT keeps the main policy as it is and grows the behavior tree around it:
 
 1. **Tree.** A job becomes a behavior tree of skills: walk to a station, run the main policy (a
    program or a VLA), check the result through the camera, recover, escalate.
-2. **Monitor.** Conditions after every step and an optional trajectory monitor catch failures.
+2. **Monitor.** Conditions after every step and a layered runtime monitor
+   ([skillwatch](docs/skillwatch.md): limits, program checks, a fitted envelope, a VLM judge) catch
+   failures.
 3. **Escalate.** When the tree's own recoveries fail, the robot stops and asks a person: fix it by
    hand, or let GRAFT recover on its own.
 4. **Autonomous recovery.** A code model reads the camera twin of the scene and writes a recovery
@@ -58,6 +60,7 @@ Autonomous recovery calls the Anthropic API (`ANTHROPIC_API_KEY`), cached and un
 
 - [Architecture](docs/architecture.md): components, the recovery loop, the robot interface
 - [G1 cell](docs/g1-cell.md): the first robot, decisions, simplifications and logged results
+- [skillwatch](docs/skillwatch.md): the runtime monitor, its layers and logged results
 - [Roadmap](docs/roadmap.md): robot adapters, the stress-test suite, what is not built
 
 ## License

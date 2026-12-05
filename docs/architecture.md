@@ -8,7 +8,7 @@
 | G1 cell (first robot) | `sim.py`, `stations.py`, `tasks.py`, `task_specs.py` | MuJoCo G1 with Dex3 hand, two workstations, walking by footsteps and whole-body IK |
 | Behavior trees | `bt_spec.py`, `bt_catalog.py`, `bt.py` | trees from JSON specs (py_trees); block catalog for the studio; job templates |
 | Main policies | `experts.py`, `vla.py` | code programs over perception and motion primitives; SmolVLA (optional) |
-| Monitor | `monitor.py` | optional trajectory monitor (skillwatch envelope), alarms during a skill |
+| Monitor | `monitor.py`, `src/skillwatch/` | layered runtime monitor ([skillwatch](skillwatch.md)): safety limits, program checks, a fitted envelope with conformal thresholds, a VLM judge; live alarms during a skill |
 | Failure cases | `failure_cases.py`, `failure_catalog.py` | scripted unexpected states (box on plate, bowl upside down, ...) and a catalog runner |
 | Twin | `twin.py` | a scene built only from the head camera's estimate; rehearsal runs here |
 | Recovery writer | `recovery_writer.py`, `recovery_api.py` | a code model writes a recovery program against a small robot API; cached, budgeted, logged |
@@ -47,4 +47,4 @@ behind the interface is on the [roadmap](roadmap.md).
 ## Paths
 
 Outside files are found through `paths.py` (`GRAFT_DATA`, `GRAFT_UNITREE_RL_GYM`,
-`GRAFT_LIBERO_ASSETS`, `GRAFT_SKILLWATCH`). Data, meshes and videos are never committed.
+`GRAFT_LIBERO_ASSETS`). Data, meshes and videos are never committed.

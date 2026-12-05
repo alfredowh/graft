@@ -18,26 +18,15 @@ from __future__ import annotations
 
 import argparse
 import json
-import sys
 from pathlib import Path
 
 import numpy as np
 
 from graft import experts as E
 from graft import sim as S
-from graft.paths import SKILLWATCH
-
-if SKILLWATCH:  # optional package, not on PyPI: point GRAFT_SKILLWATCH at its src folder
-    sys.path.insert(0, SKILLWATCH)
-try:
-    from skillwatch.envelope import EnvelopeLayer, NominalModel
-    from skillwatch.monitor import Monitor
-    from skillwatch.trace import Call, Episode, Label, Step, call_keys
-except ImportError as exc:  # trees without a monitor never import this module
-    raise ImportError(
-        "the runtime monitor needs the skillwatch package: set GRAFT_SKILLWATCH to its src "
-        "folder, or run trees without a monitor model"
-    ) from exc
+from skillwatch.envelope import EnvelopeLayer, NominalModel
+from skillwatch.monitor import Monitor
+from skillwatch.trace import Call, Episode, Label, Step, call_keys
 
 DT = 1.0 / S.CTRL_HZ
 ANCHOR_STEPS = 5

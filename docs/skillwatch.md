@@ -7,8 +7,10 @@ Built for program-style policies (scripts calling primitives such as `move_to_po
 `close_gripper`), where there are no network features to probe. Learns only from **successful**
 runs; no failure data is needed to fit it.
 
-Results dashboard (private, share from its page): https://claude.ai/artifact/3DWtdEeaanaMZEwQFRDhrn
-(rebuilt from logged files by `scripts/export_results.py`).
+Part of GRAFT: the package is `src/skillwatch`, and `src/graft/monitor.py` connects it live to the
+G1 cell's behavior trees. The results below were logged on ASPIRE / LIBERO and GR1 runs that live
+in a sibling ANTS checkout (`ANTS/data/...`); `scripts/skillwatch/export_results.py` rebuilds the
+tables from those files.
 
 ## Layers
 
@@ -113,16 +115,17 @@ With 60 more reobserve seeds (60–119, 49 successes) the model was refitted on 
 
 ```bash
 uv sync
-uv run pytest
-uv run skillwatch runs --runs ../data/runs                       # programs and labels per seed
-uv run skillwatch evaluate --runs ../data/runs --programs 6092a216e652 --out ../data/skillwatch/eval
-uv run skillwatch fit --runs ../data/runs --program 6092a216e652 --seeds 51,53,55 --out model.json
+uv run pytest tests/skillwatch
+uv run skillwatch runs --runs ../ANTS/data/runs                  # programs and labels per seed
+uv run skillwatch evaluate --runs ../ANTS/data/runs --programs 6092a216e652 --out data/skillwatch/eval
+uv run skillwatch fit --runs ../ANTS/data/runs --program 6092a216e652 --seeds 51,53,55 --out model.json
 uv run skillwatch score --runs <runs> --model model.json --seeds 30-59 --out score/   # fixed model, no fitting
 uv run skillwatch monitor <run_dir> --model model.json --records-out records/
-uv run skillwatch monitor <run_dir> --model model.json --judge muse-spark --dotenv ../.env --token-budget 20000
+uv run skillwatch monitor <run_dir> --model model.json --judge muse-spark --dotenv .env --token-budget 20000
 ```
 
-Input today: ASPIRE `cap_harness` run folders, GR1 replay folders and a native JSON episode (`skillwatch/adapters/`). Another backend
+Input today: ASPIRE `cap_harness` run folders, GR1 replay folders, a native JSON episode
+(`skillwatch/adapters/`) and live G1 skills (`graft.monitor`). Another backend
 needs one adapter that produces `skillwatch.trace.Episode`. Live use: call `Monitor.step()`,
 `call_start()`, `call_end()`, `end()` as events arrive; `replay()` does the same for a log.
 
@@ -137,7 +140,9 @@ src/skillwatch/
   policy.py      alarm policy, failure record
   evaluate.py    fit on dev seeds, metrics on test seeds
   adapters/      aspire, humanoid_replay, native
-scripts/         collect_libero.py, run_humanoid_replay.py (data collection)
+scripts/skillwatch/  collect_libero.py, run_humanoid_replay.py (data collection, need an ANTS
+                     checkout), export_results.py
+src/graft/monitor.py the live G1 adapter (fit / score on the G1 cell)
 ```
 
 ## Background
