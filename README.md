@@ -12,7 +12,7 @@
   &nbsp;
   <img src="docs/images/demo.gif" width="400" alt="Demo, 49 s: the G1 fails on a box on the plate, asks, an LLM agent writes a recovery, it is rehearsed in the twin, run on the robot and saved into the tree">
 </p>
-<p align="center"><sub>Left: the loop (step 2 shows what failed, step 7 how the recovery joins the tree).
+<p align="center"><sub>Left: the loop (step 2 shows what failed, step 6 how the twin is rebuilt from the camera, step 7 how the recovery joins the tree).
 Right: the demo (49 s, silent; the version with voice is on the <a href="https://alfredowh.github.io/projects/graft.html">project page</a>).</sub></p>
 
 ## How it works
@@ -23,7 +23,7 @@ Right: the demo (49 s, silent; the version with voice is on the <a href="https:/
    catch the failure.
 3. **Ask or recover.** When the tree's own recoveries fail, the robot asks a person: fix it by hand,
    or recover alone. For autonomous recovery, an LLM agent writes a short recovery program.
-4. **Rehearse and keep.** The program runs in a digital twin of the scene first. Only if it works
+4. **Rehearse and keep.** The program runs first in a digital twin, rebuilt from the robot's camera. Only if it works
    does the robot run it, and the tree gets a new version.
 
 Nothing is trained. Every recovery is readable code with a trace back to the failure that caused it.
