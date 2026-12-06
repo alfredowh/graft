@@ -10,10 +10,10 @@
 <p align="center">
   <img src="docs/images/graft_loop.gif" width="400" alt="The GRAFT loop: the robot fails on an unexpected obstacle, an LLM agent writes a recovery, it is rehearsed in a twin and saved into the behavior tree">
   &nbsp;
-  <a href="https://alfredowh.github.io/projects/graft.html"><img src="docs/images/demo_video.jpg" width="400" alt="Demo video, 49 s, with voice"></a>
+  <img src="docs/images/demo.gif" width="400" alt="Demo, 49 s: the G1 fails on a box on the plate, asks, an LLM agent writes a recovery, it is rehearsed in the twin, run on the robot and saved into the tree">
 </p>
 <p align="center"><sub>Left: the loop (step 2 shows what failed, step 7 how the recovery joins the tree).
-Right: the demo video with voice, on the <a href="https://alfredowh.github.io/projects/graft.html">project page</a>.</sub></p>
+Right: the demo (49 s, silent; the version with voice is on the <a href="https://alfredowh.github.io/projects/graft.html">project page</a>).</sub></p>
 
 ## How it works
 
