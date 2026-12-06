@@ -1,41 +1,45 @@
 # GRAFT
 
-**Generative Recovery And Fallback Trees.** Agents build a robot's behavior tree, watch it run, and
-when the robot hits a situation the tree cannot handle, write a recovery, rehearse it in a digital
-twin, and graft it onto the tree as a new, tested branch.
+**Generative Recovery And Fallback Trees.** When a robot fails in production, GRAFT lets it
+**write a recovery, test it in a digital twin, and keep it** in its behavior tree.
 
-> Status: research prototype. The first robot is a simulated Unitree G1 humanoid (MuJoCo) with two
-> workstations: bowl to plate, and packing an order. Built for any robot; the robot interface is
-> in [`src/graft/robot.py`](src/graft/robot.py).
+> Research prototype, simulation only: a Unitree G1 humanoid in MuJoCo with two workstations
+> (bowl to plate, pack an order). Built for any robot through one interface,
+> [`src/graft/robot.py`](src/graft/robot.py).
 
-## The idea
+<p align="center">
+  <img src="docs/images/graft_loop.gif" width="400" alt="The GRAFT loop: the robot fails on an unexpected obstacle, an LLM agent writes a recovery, it is rehearsed in a twin and saved into the behavior tree">
+  &nbsp;
+  <a href="https://alfredowh.github.io/projects/graft.html"><img src="docs/images/demo_video.jpg" width="400" alt="Demo video, 49 s, with voice"></a>
+</p>
+<p align="center"><sub>Left: the loop (step 2 shows what failed, step 7 how the recovery joins the tree).
+Right: the demo video with voice, on the <a href="https://alfredowh.github.io/projects/graft.html">project page</a>.</sub></p>
 
-A deployed robot program works until the world changes: a box on the plate, a bowl upside down.
-GRAFT keeps the main policy as it is and grows the behavior tree around it:
+## How it works
 
-1. **Tree.** A job becomes a behavior tree of skills: walk to a station, run the main policy (a
-   program or a VLA), check the result through the camera, recover, escalate.
-2. **Monitor.** Conditions after every step and a layered runtime monitor
-   ([skillwatch](docs/skillwatch.md): limits, program checks, a fitted envelope, a VLM judge) catch
-   failures.
-3. **Escalate.** When the tree's own recoveries fail, the robot stops and asks a person: fix it by
-   hand, or let GRAFT recover on its own.
-4. **Autonomous recovery.** A code model reads the camera twin of the scene and writes a recovery
-   program against a small robot API.
-5. **Rehearse.** The recovery runs in the digital twin first; the robot moves only if the
-   rehearsal works.
-6. **Graft.** The recovery is saved and inserted into the tree as a new version, with who wrote it,
-   why, and the run that proved it.
+1. **Run.** The job runs as a behavior tree. The main policy is one node in it: code as policy, or a
+   robot foundation model such as a VLA.
+2. **Detect.** Camera checks after each step and a runtime monitor ([skillwatch](docs/skillwatch.md))
+   catch the failure.
+3. **Ask or recover.** When the tree's own recoveries fail, the robot asks a person: fix it by hand,
+   or recover alone. For autonomous recovery, an LLM agent writes a short recovery program.
+4. **Rehearse and keep.** The program runs in a digital twin of the scene first. Only if it works
+   does the robot run it, and the tree gets a new version.
 
 Nothing is trained. Every recovery is readable code with a trace back to the failure that caused it.
+Details: [architecture](docs/architecture.md).
 
 ## GRAFT Studio
 
-![GRAFT Studio, process flow](docs/images/studio_flow.png)
+![GRAFT Studio: process flow of the deployment phase](docs/images/studio_flow.png)
 
-One page to describe a job, set up the cell, build and run the tree, answer escalations, and watch
-the recovery being written, rehearsed and grafted. The full Cell Studio (scene builder, faults,
-failure catalog, tree library) is one click away.
+The process flow: plan and run the job, recover in the tree or ask a person, and the autonomous
+recovery path (twin, write, rehearse, run, save a new tree version).
+
+<p align="center"><img src="docs/images/behavior_tree.jpg" width="720" alt="Behavior tree after a recovery: the saved skill sits before the escalation"></p>
+
+The behavior tree after one recovery (box on the plate): the saved skill (yellow outline) now runs
+before `escalate · ask a person`, so next time the robot recovers without asking.
 
 ## Quick start
 
@@ -62,6 +66,22 @@ Autonomous recovery calls the Anthropic API (`ANTHROPIC_API_KEY`), cached and un
 - [G1 cell](docs/g1-cell.md): the first robot, decisions, simplifications and logged results
 - [skillwatch](docs/skillwatch.md): the runtime monitor, its layers and logged results
 - [Roadmap](docs/roadmap.md): robot adapters, the stress-test suite, what is not built
+
+## Builds on
+
+GRAFT combines existing ideas; these are the works it depends on most.
+
+| Work | What GRAFT takes from it |
+|---|---|
+| M. Colledanchise, P. Ögren. *Behavior Trees in Robotics and AI: An Introduction.* CRC Press, 2018. [arXiv:1709.00084](https://arxiv.org/abs/1709.00084) | Behavior trees as the job structure: fallbacks, sequences, conditions, recoveries |
+| J. Styrud, M. Iovino, M. Norrlöf, M. Björkman, C. Smith. *Automatic Behavior Tree Expansion with LLMs for Robotic Manipulation* (BETR-XP-LLM). [arXiv:2409.13356](https://arxiv.org/abs/2409.13356), 2024 | The closest work: an LLM expands the tree after a failure and the fix is kept for next time |
+| J. Liang et al. *Code as Policies: Language Model Programs for Embodied Control.* ICRA 2023. [arXiv:2209.07753](https://arxiv.org/abs/2209.07753) | Recoveries as programs an LLM writes against a small robot API |
+| M. Shukor et al. *SmolVLA: A Vision-Language-Action Model for Affordable and Efficient Robotics.* [arXiv:2506.01844](https://arxiv.org/abs/2506.01844), 2025 | The VLA main policy tested in the tree |
+| E. Todorov, T. Erez, Y. Tassa. *MuJoCo: A physics engine for model-based control.* IROS 2012 | Simulator for the cell and the digital twin |
+
+**What GRAFT adds:** a digital-twin rehearsal before the robot runs any generated recovery, an
+operator who decides when the robot may recover alone, and a versioned tree library that records who
+wrote each recovery, why, and the run that proved it.
 
 ## License
 

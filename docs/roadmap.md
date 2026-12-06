@@ -4,7 +4,7 @@
 
 - Behavior trees for a two-station G1 job (bowl to plate, pack an order), code or VLA main policies
 - Camera checks after every step, optional trajectory monitor, scripted failure cases
-- Escalation to a person, autonomous recovery written by a code model, twin rehearsal, versioned
+- Escalation to a person, autonomous recovery written by an LLM agent, twin rehearsal, versioned
   tree library
 - GRAFT Studio and the Cell Studio
 
